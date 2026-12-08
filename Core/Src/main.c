@@ -64,8 +64,7 @@ void SystemClock_Config(void);
 /* USER CODE BEGIN 0 */
 static uint16_t hb_cnt = 0;     /* 心跳计数器：25 x 20ms = 500ms */
 
-/* 按键启动任务 */
-static volatile uint8_t s_start_req = 0u;
+/* 按键（PA0）：按下 -> 开始打散，打散完成后通知上位机 */
 static uint8_t s_key_last = 0u;
 static uint8_t s_key_cnt  = 0u;
 
@@ -91,7 +90,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
       Control_Update();    /* 状态机 + 速度环 + PWM + 舵机 */
     }
 
-    /* ---------- 按键 PA0：按下 -> 通知上位机启动任务 ---------- */
+    /* ---------- 按键 PA0：按下 -> 执行打散序列 ---------- */
     {
       uint8_t raw = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET) ? 1u : 0u;
 
@@ -101,7 +100,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
         {
           s_key_last = raw;
           s_key_cnt  = 0u;
-          if (raw) { s_start_req = 1u; }
+          if (raw) { Control_StartScatter(); }   /* 打散序列，完成后回 0A 给上位机 */
         }
       }
       else
@@ -265,13 +264,6 @@ int main(void)
         int  ln = sprintf(lb, "<%u %d>\r\n", (unsigned)lc, (int)lv);
         HAL_UART_Transmit(&huart3, (uint8_t *)lb, (uint16_t)ln, 20);
       }
-    }
-
-    /* 按键按下 -> 发 00,1 通知上位机启动任务 */
-    if (s_start_req)
-    {
-      s_start_req = 0u;
-      Comm_SendStart(1u);
     }
 
     /* ===== 每 100ms 用 USART3（DAPLink 虚拟串口）打印调试信息 ===== */

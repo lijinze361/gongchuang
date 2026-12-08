@@ -71,6 +71,10 @@ bool Comm_TakeTurnAngle(int16_t *deg);
 bool Comm_TakeMoveCm(int16_t *cm);
 bool Comm_TakeStop(void);          /* 收到过 08 停车：读后自动清除 */
 
+/* A 命令：一步动作（先转 deg 度，再走 cm 厘米，速度 mmps）*/
+void Comm_QueueStep(int16_t deg, int16_t cm, int16_t mmps);
+bool Comm_TakeStep(int16_t *deg, int16_t *cm, int16_t *mmps);
+
 
 
 /* ---------- 上行发送 ---------- */

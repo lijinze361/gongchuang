@@ -25,7 +25,7 @@ extern "C" {
 #define CTRL_PIX_DEAD_Y    (20.0f)    /* 前后方向的死区（px），单独可调，防止前后反复走 */
 
 #define CTRL_V_MAX         (20.0f)    /* 前进/后退量限幅（对称，慢速版）*/
-#define CTRL_V_RAMP_STEP   (1.0f)     /* 起步时前进量每 20ms 最多增加多少（单位/拍），
+#define CTRL_V_RAMP_STEP   (0.8f)     /* 起步时前进量每 20ms 最多增加多少（单位/拍），
                                          0 -> 20 约 400ms；只限加速，减速/停车立即跟随 */
 #define CTRL_V_STOP_STEP   (2.0f)     /* 08 停车时轮速目标每 20ms 最多减多少（单位/拍），
                                          20 -> 0 约 200ms；调大停得更快、更颠 */
@@ -60,6 +60,8 @@ extern "C" {
 /* ================= 盲走距离（MOVE_CM） ================= */
 #define CTRL_MOVE_SPEED    (20)       /* 盲走时的逻辑速度（慢速版）*/
 #define CTRL_CM_TO_MM      (10.0f)    /* 协议单位：1 = 1cm -> 10mm */
+#define CTRL_MOVE_DECEL_MMPS2 (800.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速 */
+                                         /* 调小=减速更缓更远、不点头；调大=停得急、可能点头 */
 
 /* ================= 速度环（编码器闭环，消除左右轮速度差） ================= */
 #define SPD_LOOP_EN        (1)        /* 1 = 启用；0 = 纯开环（对比调试用）*/
@@ -128,6 +130,13 @@ void Control_Update(void);
 
 /* 立即停车并回到 IDLE */
 void Control_Stop(void);
+
+/* 开始摆头（调试用：USART3 发 W<振幅>,<频率x10>,<时长ms>）
+ * 原地左右摇，用来把物块摇散。只置标志，由 20ms 控制节拍执行 */
+void Control_StartWiggle(int16_t amp_x10, int16_t hz_x10, int16_t dur_ms);
+
+/* 开始打散（SC 命令）：转45 -> 200cm -> 转225 -> 50cm -> 转270 -> 50cm */
+void Control_StartScatter(void);
 
 /* 速度环入口：输入两轮逻辑速度 -100~100，内部闭环后写 PWM。
    主循环 / 中断里都可以调；耗时约 3us */

@@ -21,7 +21,8 @@ typedef enum
     CTRL_IDLE = 0,
     CTRL_TRACK,
     CTRL_TURN,
-    CTRL_MOVE
+    CTRL_MOVE,
+    CTRL_WIGGLE
 } CtrlState;
 
 static CtrlState s_state;
@@ -49,6 +50,27 @@ static uint8_t s_move_active;
 static uint32_t s_oneshot_ms;      /* 进入 TURN / MOVE 的时刻 */
 static uint32_t s_oneshot_limit_ms;/* 本次动作的时间上限（大角度转向按命令加长）*/
 static int32_t  s_move_last_enc;   /* MOVE 堵转检测用 */
+
+/* 串口 A 命令：一步动作（先转，再走）*/
+static uint8_t s_step_move_next;              /* 1 = 转向完成后接着走 */
+static int32_t s_step_target;                 /* 待走的编码器计数 */
+static float   s_move_speed = (float)CTRL_MOVE_SPEED;   /* MOVE 用的逻辑速度（A 命令可改）*/
+
+/* 摆头（W 命令）：原地正弦左右摇 */
+static volatile uint8_t  s_wig_req;    /* 串口请求开始摆头 */
+static volatile int16_t  s_wig_amp10;  /* 振幅 x10（度）*/
+static volatile int16_t  s_wig_hz10;   /* 频率 x10（Hz）*/
+static volatile int16_t  s_wig_dur_ms; /* 时长 ms */
+static float    s_wig_amp;             /* 实际振幅（度）*/
+static float    s_wig_hz;              /* 实际频率（Hz）*/
+static uint32_t s_wig_dur;             /* 实际时长 ms */
+static uint32_t s_wig_ms;              /* 起始时刻 */
+static float    s_wig_base;            /* 摆头中心航向 */
+
+/* 打散程序 */
+static volatile uint8_t s_scat_req;    /* 串口请求开始打散 */
+static uint8_t s_scat_active;          /* 1 = 打散程序正在跑 */
+static uint8_t s_scat_idx;             /* 当前第几步 */
 static uint32_t s_move_last_ms;
 
 /* 舵机：只在值变化时写 CCR */
@@ -269,12 +291,26 @@ void Control_GetKp(float *kp_x, float *kp_y)
     if (kp_y) { *kp_y = s_kp_y; }
 }
 
+/* 开始摆头：只置标志，真正切换状态在 20ms 控制节拍里做 */
+void Control_StartWiggle(int16_t amp_x10, int16_t hz_x10, int16_t dur_ms)
+{
+    s_wig_amp10  = amp_x10;
+    s_wig_hz10   = hz_x10;
+    s_wig_dur_ms = dur_ms;
+    s_wig_req    = 1u;
+}
+
 void Control_Stop(void)
 {
     Motor_Stop();
     s_state       = CTRL_IDLE;
-    s_turn_active = 0u;
-    s_move_active = 0u;
+    s_turn_active    = 0u;
+    s_move_active    = 0u;
+    s_step_move_next = 0u;
+    s_wig_req        = 0u;
+    s_stop_ramp      = 0u;      /* 防止斜坡停车残留把车又推一下 */
+    s_scat_active    = 0u;
+    s_scat_req       = 0u;
     s_spd_i_l     = 0.0f;
     s_spd_i_r     = 0.0f;
     s_v_ramp      = 0.0f;
@@ -378,6 +414,118 @@ static float ramp_down(float v)
 
 
 /* ============================================================
+ * 一步动作：转 deg 度 -> 走 cm 厘米（速度 mmps）
+ * 返回 1 = 已进入 TURN 或 MOVE；0 = 这一步啥也没做
+ * ============================================================ */
+static uint8_t step_start(int16_t sd, int16_t sc, int16_t ss)
+{
+    if (ss > 1)
+    {
+        if (ss < 60) { ss = 60; }          /* 低于物理下限按 60mm/s，否则会被截断成 0 */
+        s_move_speed = (float)ss / SPD_MMPS_PER_UNIT;
+        if (s_move_speed >  100.0f) { s_move_speed =  100.0f; }
+        if (s_move_speed <   1.0f) { s_move_speed =   1.0f; }
+    }
+    else
+    {
+        s_move_speed = (float)CTRL_MOVE_SPEED;
+    }
+
+    s_step_target    = (int32_t)(((float)sc * CTRL_CM_TO_MM) / ENCODER_MM_PER_COUNT);
+    s_step_move_next = (sc != 0) ? 1u : 0u;
+
+    s_turn_active = 0u;
+    s_move_active = 0u;
+
+    if (sd != 0)
+    {
+        s_turn_target      = (float)sd;
+        s_turn_acc         = 0.0f;
+        s_turn_last_yaw    = GYRO_GetYaw();
+        s_brake_cnt        = CTRL_TURN_BRAKE_TICKS;
+        s_turn_active      = 1u;
+        s_state            = CTRL_TURN;
+        s_oneshot_ms       = HAL_GetTick();
+        s_oneshot_limit_ms = CTRL_ONESHOT_TIMEOUT_MS +
+                             (uint32_t)(fabsf(s_turn_target) * CTRL_TURN_MS_PER_DEG);
+        return 1u;
+    }
+
+    if (s_step_move_next != 0u)
+    {
+        s_step_move_next   = 0u;               /* 用掉就清 */
+        s_move_target      = s_step_target;
+        s_move_start       = enc_avg();
+        s_brake_cnt        = CTRL_TURN_BRAKE_TICKS;
+        s_move_active      = 1u;
+        s_state            = CTRL_MOVE;
+        s_oneshot_ms       = HAL_GetTick();
+        s_oneshot_limit_ms = CTRL_ONESHOT_TIMEOUT_MS;
+        s_move_last_enc    = enc_avg();
+        s_move_last_ms     = HAL_GetTick();
+        return 1u;
+    }
+
+    return 0u;
+}
+
+/* ============================================================
+ * 打散程序（盲动作序列，SC 命令 / 以后香橙派 0x09 触发）
+ *   1. 转 45°
+ *   2. 满速前进 2 米
+ *   3. 转 225°
+ *   4. 满速前进 50cm
+ *   5. 转 270°
+ *   6. 满速前进 50cm
+ * 正角度 = 顺时针（右）
+ * ============================================================ */
+typedef struct
+{
+    int16_t deg;     /* 转角（度）*/
+    int16_t cm;      /* 距离（cm）*/
+    int16_t mmps;    /* 速度（mm/s），<=1 用默认 */
+} ScatStep;
+
+static const ScatStep s_scat_seq[] =
+{
+    {  45,   0,    0 },
+    {   0, 200, 1200 },
+    { 225,   0,    0 },
+    {   0,  50, 1200 },
+    { 270,   0,    0 },
+    {   0,  50, 1200 }
+};
+#define SCAT_N   ((uint8_t)(sizeof(s_scat_seq) / sizeof(s_scat_seq[0])))
+
+void Control_StartScatter(void)
+{
+    /* 正在打散时再按不重来，避免一次误触把序列打断重跑 */
+    if (s_scat_active == 0u)
+    {
+        s_scat_req = 1u;
+    }
+}
+
+/* 打散：启动下一步；返回 1 = 已启动新动作 */
+static uint8_t scatter_advance(void)
+{
+    if (s_scat_active == 0u) { return 0u; }
+
+    s_scat_idx++;
+    if (s_scat_idx >= SCAT_N)
+    {
+        s_scat_active = 0u;                /* 整段打完 */
+        Comm_SendStart(1u);                /* 通知上位机：打散完成，可以开始任务（协议里的 FB_START=1）*/
+        return 0u;
+    }
+
+    (void)step_start(s_scat_seq[s_scat_idx].deg,
+                     s_scat_seq[s_scat_idx].cm,
+                     s_scat_seq[s_scat_idx].mmps);
+    return 1u;
+}
+
+/* ============================================================
  * 20ms 周期调用
  * ============================================================ */
 void Control_Update(void)
@@ -460,10 +608,58 @@ void Control_Update(void)
 
     g_dbg.turn_err = 0.0f;      /* 非 TURN 状态时清零，TURN 分支里会覆盖 */
 
+    /* ---------- 串口一步动作 A<转角>,<距离cm>,<速度mm/s>：先转，后走 ---------- */
+    {
+        int16_t sd = 0;
+        int16_t sc = 0;
+        int16_t ss = 0;
+
+        if (Comm_TakeStep(&sd, &sc, &ss))
+        {
+            s_scat_active = 0u;        /* 手动 A 命令打断打散程序 */
+            (void)step_start(sd, sc, ss);
+        }
+    }
+
+    /* ---------- 串口打散 SC：按 s_scat_seq 顺序执行 6 步 ---------- */
+    if (s_scat_req != 0u)
+    {
+        s_scat_req    = 0u;
+        s_scat_active = 1u;
+        s_scat_idx    = 0u;
+        (void)step_start(s_scat_seq[0].deg, s_scat_seq[0].cm, s_scat_seq[0].mmps);
+    }
+
+    /* ---------- 串口摆头 W<振幅>,<频率x10>,<时长ms> ---------- */
+    /* 正在转向 / 直行时先排队，等它们做完再摆（方便 A 和 W 连着发）*/
+    if ((s_wig_req != 0u) && (s_state != CTRL_TURN) && (s_state != CTRL_MOVE))
+    {
+        s_wig_req = 0u;
+
+        s_wig_amp = ((s_wig_amp10  > 0) ? (float)s_wig_amp10  : 200.0f) / 10.0f;   /* 默认 20 度 */
+        s_wig_hz  = ((s_wig_hz10   > 0) ? (float)s_wig_hz10   :   5.0f) / 10.0f;   /* 默认 0.5 Hz */
+        s_wig_dur = ((s_wig_dur_ms > 0) ? (uint32_t)s_wig_dur_ms : 3000u);        /* 默认 3 秒 */
+
+        if (s_wig_amp <   3.0f) { s_wig_amp =   3.0f; }
+        if (s_wig_amp >  60.0f) { s_wig_amp =  60.0f; }
+        if (s_wig_hz  <   0.1f) { s_wig_hz  =   0.1f; }
+        if (s_wig_hz  >   3.0f) { s_wig_hz  =   3.0f; }
+        if (s_wig_dur <  500u)  { s_wig_dur =  500u; }
+        if (s_wig_dur > 10000u) { s_wig_dur = 10000u; }
+
+        s_wig_base       = GYRO_GetYaw();
+        s_wig_ms         = HAL_GetTick();
+        s_turn_active    = 0u;
+        s_move_active    = 0u;
+        s_step_move_next = 0u;
+        s_state          = CTRL_WIGGLE;
+    }
+
     /* ---------- ① 失联保护 ----------
        只在 TRACK 生效：TURN / MOVE 是一次性命令，执行期间上位机不会发东西，
        若也按超时处理会把转向/直行在中途打断。 */
-    if ((s_state != CTRL_TURN) && (s_state != CTRL_MOVE) &&
+    if ((s_state != CTRL_TURN) && (s_state != CTRL_MOVE) && (s_state != CTRL_WIGGLE) &&
+        (Comm_GetRxCount() > 0u) &&      /* 香橙派一帧都没发过：纯串口调试，不判失联 */
         ((HAL_GetTick() - Comm_GetLastRxMs()) > CTRL_RX_TIMEOUT_MS))
     {
         Motor_Stop();
@@ -489,8 +685,10 @@ void Control_Update(void)
     {
         s_turn_active = 0u;
         s_move_active = 1u;
+        s_move_speed  = (float)CTRL_MOVE_SPEED;      /* 07 命令用默认速度 */
         s_move_target = (int32_t)(((float)tmp * CTRL_CM_TO_MM) / ENCODER_MM_PER_COUNT);
         s_move_start  = enc_avg();
+        s_brake_cnt   = CTRL_TURN_BRAKE_TICKS;       /* 到位先刹车 */
         s_state       = CTRL_MOVE;
 
         s_oneshot_ms       = HAL_GetTick();
@@ -591,7 +789,25 @@ void Control_Update(void)
             {
                 Motor_Stop();
                 s_turn_active = 0u;
-                s_state       = CTRL_TRACK;
+
+                if (s_step_move_next != 0u)
+                {
+                    /* A 命令：转完接着走 */
+                    s_step_move_next   = 0u;
+                    s_move_target      = s_step_target;
+                    s_move_start       = enc_avg();
+                    s_brake_cnt        = CTRL_TURN_BRAKE_TICKS;
+                    s_move_active      = 1u;
+                    s_state            = CTRL_MOVE;
+                    s_oneshot_ms       = HAL_GetTick();
+                    s_oneshot_limit_ms = CTRL_ONESHOT_TIMEOUT_MS;
+                    s_move_last_enc    = enc_avg();
+                    s_move_last_ms     = HAL_GetTick();
+                }
+                else if (scatter_advance() == 0u)
+                {
+                    s_state = CTRL_TRACK;
+                }
             }
             s_v_out = 0.0f;
             s_w_out = 0.0f;
@@ -627,20 +843,89 @@ void Control_Update(void)
 
         if (ad >= at)
         {
-            Motor_Stop();
-            Comm_QueueStraightDone();      /* 通知上位机：定距直行完成 */
-            s_move_active = 0u;
-            s_state       = CTRL_TRACK;
+            /* 到点：如果减速曲线已经把它降到低速，就直接松输出（不点头）；
+             * 只有还在高速（曲线没跟上）才刹几拍兜底。*/
+            if ((s_brake_cnt > 0u) &&
+                ((fabsf(Encoder_GetSpeedL()) > 300.0f) ||
+                 (fabsf(Encoder_GetSpeedR()) > 300.0f)))
+            {
+                s_brake_cnt--;
+                Motor_Brake();
+            }
+            else
+            {
+                Motor_Stop();
+                Comm_QueueStraightDone();      /* 通知上位机：定距直行完成 */
+                s_move_active    = 0u;
+                s_step_move_next = 0u;
+
+                if (scatter_advance() == 0u)
+                {
+                    s_state = CTRL_TRACK;
+                }
+            }
         }
         else
         {
-            float sp = (s_move_target >= 0) ? (float)CTRL_MOVE_SPEED
-                                            : (float)(-CTRL_MOVE_SPEED);
-            sp = ramp_v(sp);
+            /* 末段按 v = sqrt(2*a*s) 限速：保证到达目标点时速度已经是 0，
+             * 不会"数到目标就断输出、靠惯性滑过去"导致距离偏长。*/
+            int32_t rem = at - ad;
+            float   sp  = (s_move_target >= 0) ? s_move_speed : -s_move_speed;
+
+            if (rem > 0)
+            {
+                float rem_mm = (float)rem * ENCODER_MM_PER_COUNT;
+                float v_cap  = sqrtf(2.0f * CTRL_MOVE_DECEL_MMPS2 * rem_mm) / SPD_MMPS_PER_UNIT;
+
+                if (fabsf(sp) > v_cap)
+                {
+                    sp = (sp > 0.0f) ? v_cap : -v_cap;
+                }
+            }
+
+            sp = ramp_v(sp);            /* 加速斜坡（减速是立即跟随的）*/
             Control_SetWheelSpeed(sp, sp);
             s_v_out = sp;
             s_w_out = 0.0f;
         }
+        break;
+    }
+
+    /* ===== 摆头（W 命令）：原地左右摇，把物块摇散 ===== */
+    case CTRL_WIGGLE:
+    {
+        uint32_t t = HAL_GetTick() - s_wig_ms;
+        float    w = 0.0f;
+
+        if (t >= s_wig_dur)
+        {
+            Motor_Stop();
+            s_state = CTRL_TRACK;
+            s_v_out = 0.0f;
+            s_w_out = 0.0f;
+            break;
+        }
+
+        /* 目标航向 = 中心 + 振幅*sin(2*pi*f*t)；陀螺仪掉线就不动 */
+        if (GYRO_IsOnline())
+        {
+            float phase = 6.28318531f * s_wig_hz * ((float)t / 1000.0f);
+            float tgt   = s_wig_base + (CTRL_YAW_DIR * s_wig_amp * sinf(phase));
+            float turn  = CTRL_YAW_DIR * wrap180(tgt - yaw_now);
+            float rate  = CTRL_YAW_DIR * GYRO_GetWz();
+
+            if (fabsf(turn) >= CTRL_TURN_TOL_DEG)
+            {
+                w = (CTRL_TURN_KP * turn) - (CTRL_TURN_KD * rate);
+
+                if (w >  CTRL_TURN_MAX_W) { w =  CTRL_TURN_MAX_W; }
+                if (w < -CTRL_TURN_MAX_W) { w = -CTRL_TURN_MAX_W; }
+            }
+        }
+
+        Control_SetWheelSpeed(w, -w);      /* 原地转，不前进 */
+        s_v_out = 0.0f;
+        s_w_out = w;
         break;
     }
 

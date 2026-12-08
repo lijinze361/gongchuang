@@ -31,6 +31,10 @@ static volatile uint32_t s_last_rx_ms;
 
 /* ---------- 一次性事件 ---------- */
 static volatile uint8_t  s_stop_req;         /* 收到 08 停车请求 */
+static volatile uint8_t  s_step_new;         /* A 命令：一步动作待执行 */
+static volatile int16_t  s_step_deg;         /* 转角（度，正=顺时针）*/
+static volatile int16_t  s_step_cm;          /* 距离（cm，正=前进）*/
+static volatile int16_t  s_step_spd;         /* 速度（mm/s，0=默认）*/
 static volatile uint8_t  s_turn_angle_new;
 static volatile int16_t  s_turn_angle;
 static volatile uint8_t  s_move_cm_new;
@@ -124,6 +128,7 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
          * 并丢弃还没执行的一次性命令，否则停车后还会蹦出来执行一次。*/
         s_turn_angle_new = 0u;
         s_move_cm_new    = 0u;
+        s_step_new       = 0u;
         s_stop_req       = 1u;
         break;
 
@@ -243,11 +248,17 @@ static void comm_feed(const uint8_t *data, uint16_t len)
  *     TT<n>    停转容差（度）×10           默认 15
  *     （电池电压不用设：程序用学到的起转占空比自动反算，调试行 Vb= 可看）
  *     KR       把学到的起转值重置回按当前电压算的猜测值
+ *     A<deg>,<cm>,<mm/s>  一步动作：先转 deg 度，再走 cm 厘米，速度 mm/s
+ *                         例：A0,150,1200 = 直行 150cm 满速；A90,0,0 = 右转 90 度
+ *     AX       立即停车（等价于二进制 08）
+ *     W<amp>,<hz x10>,<ms>  原地摆头：振幅(度)、频率x10、时长ms
+ *     SC       打散序列：转45 -> 前进200cm -> 转225 -> 前进50cm -> 转270 -> 前进50cm
+ *                         例：W20,5,3000 = 左右各 20 度，0.5Hz，摇 3 秒
  *
  *   例：PD40   TK500   TW20   pd=40   都可以
  *   每条成功的命令都会回显一行  #TK=400
  * ============================================================ */
-#define COMM_CMD_MAX   10u
+#define COMM_CMD_MAX   24u     /* 一条 ASCII 命令最长字符数（A-180,-200,1000 = 15）*/
 static char    s_acmd[COMM_CMD_MAX];
 static volatile uint8_t s_acmd_len;
 static volatile uint32_t s_acmd_ms;      /* 最后一个字符到达时刻 */
@@ -281,9 +292,9 @@ static void comm_ascii_line(const char *s, uint8_t n)
     char    nm[3] = {0, 0, 0};
     uint8_t nl    = 0u;
     int32_t val   = 0;
-    uint8_t neg   = 0u;
+    int32_t sval[3] = {0, 0, 0};         /* 最多 3 个参数（A 命令：转角,距离,速度）*/
+    uint8_t kcnt  = 0u;                 /* 实际解析到的参数个数 */
     uint8_t got   = 0u;
-    uint8_t nd    = 0u;                 /* 已解析的数字位数，限制 9 位防溢出 */
 
     while ((i < n) && (s[i] == 32)) { i++; }
 
@@ -299,17 +310,40 @@ static void comm_ascii_line(const char *s, uint8_t n)
     }
     if (nl == 0u) { return; }
 
-    while ((i < n) && ((s[i] == 61) || (s[i] == 32) || (s[i] == 58))) { i++; }
-    if ((i < n) && (s[i] == 45)) { neg = 1u; i++; }
-
-    while ((i < n) && (s[i] >= 48) && (s[i] <= 57) && (nd < 9u))
+    /* 最多解析 3 个整数，分隔符可用 = : 空格 , ; */
     {
-        val = val * 10 + (int32_t)(s[i] - 48);
-        got = 1u;
-        nd++;
-        i++;
+        uint8_t k;
+
+        for (k = 0u; k < 3u; k++)
+        {
+            uint8_t ng  = 0u;
+            uint8_t dig = 0u;
+            int32_t x   = 0;
+
+            while ((i < n) && ((s[i] == 61) || (s[i] == 32) || (s[i] == 58) ||
+                               (s[i] == 44) || (s[i] == 59))) { i++; }
+            if (i >= n) { break; }
+
+            if (s[i] == 45) { ng = 1u; i++; }
+
+            while ((i < n) && (s[i] >= 48) && (s[i] <= 57) && (dig < 9u))
+            {
+                x = x * 10 + (int32_t)(s[i] - 48);
+                dig++;
+                i++;
+            }
+            if (dig == 0u) { break; }
+
+            sval[kcnt] = (ng != 0u) ? -x : x;
+            kcnt++;
+        }
     }
-    if (neg != 0u) { val = -val; }
+
+    if (kcnt > 0u)
+    {
+        val = sval[0];
+        got = 1u;
+    }
 
     /* ---------- 单字母 ---------- */
     if (nl == 1u)
@@ -333,6 +367,18 @@ static void comm_ascii_line(const char *s, uint8_t n)
             Motor_TestDuty((uint8_t)val);
             comm_echo("D", val);
         }
+        else if (nm[0] == 'A')
+        {
+            /* A<转角>,<距离cm>,<速度mm/s>：一步动作，先转后走 */
+            Comm_QueueStep((int16_t)sval[0], (int16_t)sval[1], (int16_t)sval[2]);
+            comm_echo("A", val);
+        }
+        else if (nm[0] == 'W')
+        {
+            /* W<振幅>,<频率x10>,<时长ms>：原地摆头，把物块摇散 */
+            Control_StartWiggle((int16_t)sval[0], (int16_t)sval[1], (int16_t)sval[2]);
+            comm_echo("W", val);
+        }
         return;
     }
 
@@ -343,6 +389,21 @@ static void comm_ascii_line(const char *s, uint8_t n)
     {
         Motor_ResetKick();
         comm_echo("KR", 0);
+        return;
+    }
+
+    if ((nm[0] == 'S') && (nm[1] == 'C'))
+    {
+        Control_StartScatter();      /* 6 步打散序列，排队执行 */
+        comm_echo("SC", 0);
+        return;
+    }
+
+    if ((nm[0] == 'A') && (nm[1] == 'X'))
+    {
+        s_stop_req = 1u;             /* 和二进制 08 同一条停车路径 */
+        s_step_new = 0u;
+        comm_echo("AX", 0);
         return;
     }
 
@@ -534,6 +595,24 @@ bool Comm_TakeMoveCm(int16_t *cm)
 
 /* 08 停车请求：读后自动清除（由 Control_Update 在主控制节拍里消费，
  * 避免在串口中断里直接动状态机 / PWM）*/
+void Comm_QueueStep(int16_t deg, int16_t cm, int16_t mmps)
+{
+    s_step_deg = deg;
+    s_step_cm  = cm;
+    s_step_spd = mmps;
+    s_step_new = 1u;
+}
+
+bool Comm_TakeStep(int16_t *deg, int16_t *cm, int16_t *mmps)
+{
+    if (!s_step_new) { return false; }
+    s_step_new = 0u;
+    if (deg)  { *deg  = s_step_deg; }
+    if (cm)   { *cm   = s_step_cm;  }
+    if (mmps) { *mmps = s_step_spd; }
+    return true;
+}
+
 bool Comm_TakeStop(void)
 {
     if (!s_stop_req) { return false; }
@@ -545,9 +624,11 @@ bool Comm_TakeStop(void)
 
 void Comm_SendStart(uint8_t v)
 {
-    /* 只置标志，由 Comm_SendTask 在主循环里真正发送 */
+    /* 只置标志，由 Comm_SendTask 在主循环里真正发送。
+     * 主动调用时不等 PC 先开口（开机通报才需要等）。*/
     s_start_val     = v;
     s_start_pending = 1u;
+    s_start_wait_pc = 0u;
     s_start_wait_pc = 0u;       /* 手动触发（按键）不等 PC */
 }
 
