@@ -72,6 +72,14 @@ static float    s_wig_base;            /* 摆头中心航向 */
 /* 打散程序 */
 static volatile uint8_t s_scat_req;    /* 串口请求开始打散 */
 static volatile uint8_t s_reaim_req;   /* 串口请求车头回正到起始航向 */
+
+/* 里程计（死推算）：以开机位置为原点、开机朝向为 +Y 轴
+ *   x = 右为正（mm），y = 前为正（mm）
+ *   psi = 物理航向（右转为正，度）= yaw / CTRL_YAW_DIR */
+static float   s_odo_x;
+static float   s_odo_y;
+static float   s_odo_psi;
+static uint8_t s_odo_init;
 static uint8_t s_scat_active;          /* 1 = 打散程序正在跑 */
 static uint8_t s_scat_idx;             /* 当前第几步 */
 static uint32_t s_move_last_ms;
@@ -565,6 +573,32 @@ void Control_Update(void)
     /* 当前航向角 */
     yaw_now = GYRO_GetYaw();
 
+    /* ---------- 里程计：编码器位移 + 陀螺仪航向，死推算位置 ---------- */
+    {
+        float psi = (float)yaw_now / (float)CTRL_YAW_DIR;   /* 物理航向：右转为正 */
+
+        if (s_odo_init == 0u)
+        {
+            s_odo_psi  = psi;
+            s_odo_init = 1u;
+        }
+        else
+        {
+            float dl   = (float)Encoder_GetDeltaL() * ENCODER_MM_PER_COUNT;
+            float dr   = (float)Encoder_GetDeltaR() * ENCODER_MM_PER_COUNT;
+            float ds   = (dl + dr) * 0.5f;                 /* 车体中心位移 mm */
+            float dp   = wrap180(psi - s_odo_psi);
+            float mid  = (s_odo_psi + dp * 0.5f) * 0.017453293f;   /* 中点航向（弧度）*/
+
+            s_odo_x  += ds * sinf(mid);
+            s_odo_y  += ds * cosf(mid);
+            s_odo_psi = psi;
+        }
+
+        g_dbg.pos_x = s_odo_x;
+        g_dbg.pos_y = s_odo_y;
+    }
+
     /* 刚进入 TRACK（从 TURN / MOVE / IDLE 回来）：丢掉旧目标，等新的视觉帧再转 */
     if ((s_state == CTRL_TRACK) && (s_prev_state != CTRL_TRACK))
     {
@@ -651,8 +685,19 @@ void Control_Update(void)
         s_scat_req    = 0u;
         s_wig_req     = 0u;
 
-        /* 起始朝向就是 yaw = 0，所以相对转角 = -当前yaw（wrap 到 ±180）*/
-        (void)step_start((int16_t)(-wrap180(yaw_now)), 0, 0);
+        /* 目标：从【当前位置】指向正方形中心（不是开机朝向）
+         *   psi = 当前物理航向（右转为正）
+         *   brg = 当前位置到中心的方位角（以开机朝向为 0，右转为正）
+         *   deg = brg - psi  （正 = 顺时针）
+         * 位置用的是里程计（编码器+陀螺仪死推算），打滑时会偏乐观 */
+        {
+            float psi = (float)yaw_now / (float)CTRL_YAW_DIR;
+            float brg = atan2f(0.0f - s_odo_x,
+                               CTRL_FIELD_CENTER_MM - s_odo_y) * 57.29578f;
+            float deg = wrap180(brg - psi);
+
+            (void)step_start((int16_t)deg, 0, 0);
+        }
     }
 
     /* ---------- 串口打散 SC：按 s_scat_seq 顺序执行 6 步 ---------- */

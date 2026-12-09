@@ -111,6 +111,8 @@ typedef struct
     int32_t  total_l;     /* 左轮累计计数 */
     int32_t  total_r;     /* 右轮累计计数 */
     float    yaw;         /* 航向角（度）*/
+    float    pos_x;       /* 里程计 X mm（右正）*/
+    float    pos_y;       /* 里程计 Y mm（前正）*/
     float    turn_err;    /* 定角转向的剩余误差（度），只在 st=2 时有效 */
     float    turn_tgt;    /* 定角转向的目标航向（度）*/
 
@@ -138,7 +140,12 @@ void Control_StartWiggle(int16_t amp_x10, int16_t hz_x10, int16_t dur_ms);
 /* 开始打散（SC 命令）：转45 -> 200cm -> 转225 -> 50cm -> 转270 -> 50cm */
 void Control_StartScatter(void);
 
-/* 车头重新指向起始朝向（开机时正对场地中心的方向）：H 命令触发
+/* ---------- 场地 ----------
+ * 正方形边长 3m，车从顶点出发、车头正对中心
+ * 顶点到中心 = 3000 / sqrt(2) = 2121 mm */
+#define CTRL_FIELD_CENTER_MM  (2121.0f)
+
+/* 车头转到"当前位置指向正方形中心"的方位（用里程计+陀螺仪算）：H 命令触发
  * 只置标志，由 20ms 控制节拍执行 */
 void Control_ReAim(void);
 
