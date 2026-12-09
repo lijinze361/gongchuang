@@ -55,6 +55,8 @@ static int32_t  s_move_last_enc;   /* MOVE 堵转检测用 */
 static uint8_t s_step_move_next;              /* 1 = 转向完成后接着走 */
 static int32_t s_step_target;                 /* 待走的编码器计数 */
 static float   s_move_speed = (float)CTRL_MOVE_SPEED;   /* MOVE 用的逻辑速度（A 命令可改）*/
+static float   s_move_decel = CTRL_MOVE_DECEL_MMPS2;   /* 直行末段减速（DV 命令可改）*/
+static float   s_v_ramp_step = CTRL_V_RAMP_STEP;      /* 起步斜坡（VA 命令可改）*/
 
 /* 摆头（W 命令）：原地正弦左右摇 */
 static volatile uint8_t  s_wig_req;    /* 串口请求开始摆头 */
@@ -393,8 +395,8 @@ static float ramp_v(float tgt)
     {
         float d = tgt - s_v_ramp;
 
-        if (d >  CTRL_V_RAMP_STEP) { d =  CTRL_V_RAMP_STEP; }
-        if (d < -CTRL_V_RAMP_STEP) { d = -CTRL_V_RAMP_STEP; }
+        if (d >  s_v_ramp_step) { d =  s_v_ramp_step; }
+        if (d < -s_v_ramp_step) { d = -s_v_ramp_step; }
         s_v_ramp += d;
     }
     else
@@ -496,6 +498,20 @@ static const ScatStep s_scat_seq[] =
     {   0,  50, 1200 }
 };
 #define SCAT_N   ((uint8_t)(sizeof(s_scat_seq) / sizeof(s_scat_seq[0])))
+
+void Control_SetMoveDecel(float mmps2)
+{
+    if (mmps2 < 200.0f)  { mmps2 = 200.0f; }
+    if (mmps2 > 6000.0f) { mmps2 = 6000.0f; }
+    s_move_decel = mmps2;
+}
+
+void Control_SetVRamp(float step)
+{
+    if (step < 0.2f) { step = 0.2f; }
+    if (step > 5.0f) { step = 5.0f; }
+    s_v_ramp_step = step;
+}
 
 void Control_StartScatter(void)
 {
@@ -875,7 +891,7 @@ void Control_Update(void)
             if (rem > 0)
             {
                 float rem_mm = (float)rem * ENCODER_MM_PER_COUNT;
-                float v_cap  = sqrtf(2.0f * CTRL_MOVE_DECEL_MMPS2 * rem_mm) / SPD_MMPS_PER_UNIT;
+                float v_cap  = sqrtf(2.0f * s_move_decel * rem_mm) / SPD_MMPS_PER_UNIT;
 
                 if (fabsf(sp) > v_cap)
                 {

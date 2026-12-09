@@ -60,7 +60,7 @@ extern "C" {
 /* ================= 盲走距离（MOVE_CM） ================= */
 #define CTRL_MOVE_SPEED    (40)       /* 盲走时的逻辑速度（慢速版；20≈350mm/s，40≈700mm/s）*/
 #define CTRL_CM_TO_MM      (10.0f)    /* 协议单位：1 = 1cm -> 10mm */
-#define CTRL_MOVE_DECEL_MMPS2 (1200.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速 */
+#define CTRL_MOVE_DECEL_MMPS2 (2000.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速（串口 DV 可改）*/
                                          /* 调小=减速更缓更远、不点头；调大=停得急、可能点头 */
 
 /* ================= 速度环（编码器闭环，消除左右轮速度差） ================= */
@@ -137,6 +137,12 @@ void Control_StartWiggle(int16_t amp_x10, int16_t hz_x10, int16_t dur_ms);
 
 /* 开始打散（SC 命令）：转45 -> 200cm -> 转225 -> 50cm -> 转270 -> 50cm */
 void Control_StartScatter(void);
+
+/* ---- 盲动作参数运行时调整（USART3 ASCII）----
+ *   DV<n>   直行末段减速 mm/s^2（200~6000），越大停得越急越准
+ *   VA<n>   起步斜坡 x10（0.2~5.0 单位/拍），越大起步越猛 */
+void Control_SetMoveDecel(float mmps2);
+void Control_SetVRamp(float step);
 
 /* 速度环入口：输入两轮逻辑速度 -100~100，内部闭环后写 PWM。
    主循环 / 中断里都可以调；耗时约 3us */

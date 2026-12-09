@@ -439,6 +439,16 @@ static void comm_ascii_line(const char *s, uint8_t n)
         Control_SetTrkTol((float)val / 10.0f);
         comm_echo("TT", val);
     }
+    else if ((nm[0] == 'D') && (nm[1] == 'V'))
+    {
+        Control_SetMoveDecel((float)val);
+        comm_echo("DV", val);
+    }
+    else if ((nm[0] == 'V') && (nm[1] == 'A'))
+    {
+        Control_SetVRamp((float)val / 10.0f);
+        comm_echo("VA", val);
+    }
 }
 
 static void comm_ascii_feed(const uint8_t *buf, uint16_t len)
