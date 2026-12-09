@@ -32,9 +32,8 @@ extern "C" {
 #define CMD_STOP          0x08u   /* 停车 */
 
 /* ================= 上行命令字（MCU -> PC） ================= */
-/* 注意：0x00 在香橙派那边是 Feedback::FLAG（队伍上报：0=红 1=蓝），
- * 所以启动/复位改用 0x09，否则按 PA0 发 00,1 会被误判成"蓝方"。*/
-#define FB_START          0x09u   /* 启动/复位：1=启动任务，2=复位 */
+/* 0x00 就是上位机 Feedback.START：按键发 00,1 启动任务，开机发 00,2 复位。*/
+#define FB_START          0x00u   /* 启动/复位：1=启动任务，2=复位 */
 #define FB_ANGLE          0x01u   /* 绝对角度 0~360，逆时针增大，50Hz 上报 */
 #define FB_STRAIGHT_DONE  0x07u   /* 定距直行完成，数据位填 0 */
 
