@@ -71,6 +71,7 @@ static float    s_wig_base;            /* 摆头中心航向 */
 
 /* 打散程序 */
 static volatile uint8_t s_scat_req;    /* 串口请求开始打散 */
+static volatile uint8_t s_reaim_req;   /* 串口请求车头回正到起始航向 */
 static uint8_t s_scat_active;          /* 1 = 打散程序正在跑 */
 static uint8_t s_scat_idx;             /* 当前第几步 */
 static uint32_t s_move_last_ms;
@@ -313,6 +314,7 @@ void Control_Stop(void)
     s_stop_ramp      = 0u;      /* 防止斜坡停车残留把车又推一下 */
     s_scat_active    = 0u;
     s_scat_req       = 0u;
+    s_reaim_req      = 0u;
     s_spd_i_l     = 0.0f;
     s_spd_i_r     = 0.0f;
     s_v_ramp      = 0.0f;
@@ -511,6 +513,12 @@ void Control_SetVRamp(float step)
     s_v_ramp_step = step;
 }
 
+/* 车头回正：转到开机时的朝向（yaw = 0，即正对场地中心的方向）*/
+void Control_ReAim(void)
+{
+    s_reaim_req = 1u;
+}
+
 void Control_StartScatter(void)
 {
     /* 正在打散时再按不重来，避免一次误触把序列打断重跑 */
@@ -633,6 +641,18 @@ void Control_Update(void)
             s_scat_active = 0u;        /* 手动 A 命令打断打散程序 */
             (void)step_start(sd, sc, ss);
         }
+    }
+
+    /* ---------- 串口回正 H：车头转回起始朝向（正对中心）---------- */
+    if (s_reaim_req != 0u)
+    {
+        s_reaim_req   = 0u;
+        s_scat_active = 0u;              /* 回正优先，打断打散程序 */
+        s_scat_req    = 0u;
+        s_wig_req     = 0u;
+
+        /* 起始朝向就是 yaw = 0，所以相对转角 = -当前yaw（wrap 到 ±180）*/
+        (void)step_start((int16_t)(-wrap180(yaw_now)), 0, 0);
     }
 
     /* ---------- 串口打散 SC：按 s_scat_seq 顺序执行 6 步 ---------- */

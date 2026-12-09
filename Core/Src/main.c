@@ -40,7 +40,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SRV_REPORT_MS   (200u)     /* 串口调试打印周期（200ms）*/
+#define SRV_REPORT_MS   (500u)     /* 串口调试打印周期（500ms）*/
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -225,7 +225,6 @@ int main(void)
 
   static uint32_t last_ang_ms = 0;
   static uint32_t last_rep_ms = 0;
-  static uint32_t last_rx_cnt = 0;
   while (1)
   {
     Comm_SendTask();               /* 上行待发帧（STRAIGHT_DONE / START）*/
@@ -266,42 +265,24 @@ int main(void)
       }
     }
 
-    /* ===== 每 100ms 用 USART3（DAPLink 虚拟串口）打印调试信息 ===== */
+    /* ===== 每 500ms 打印【车头回正】相关调试信息 ===== */
     if ((HAL_GetTick() - last_rep_ms) >= SRV_REPORT_MS)
     {
-      char b[192];
-      uint32_t rc;
-      uint32_t dn;
-      float    kx;
-      float    ky;
+      char b[128];
       int  n;
 
       last_rep_ms = HAL_GetTick();
 
-      rc = Comm_GetRxCount();
-      dn = rc - last_rx_cnt;
-      last_rx_cnt = rc;
-
-      Control_GetKp(&kx, &ky);
-
-      n = sprintf(b, "rx=%lu st=%u I1=%d I2=%d E=%d Y=%d V=%d W=%d TL=%d TR=%d L=%d R=%d kx=%d ky=%d kk=%u Vb=%d d=%u\r\n",
-                  (unsigned long)dn,               /* rx: 200ms 内收到的帧数（视觉频率）*/
-                  (unsigned)g_dbg.state,           /* st: 0=IDLE 1=TRACK 2=TURN 3=MOVE */
-                  (int)g_dbg.y_px,                 /* I1: 01 前后误差 px */
-                  (int)g_dbg.x_px,                 /* I2: 02 转向误差 px */
-                  (int)(g_dbg.turn_err * 10.0f),   /* E : 陀螺仪角度误差 x10（0.1 度）*/
-                  (int)(g_dbg.yaw * 10.0f),        /* Y : 当前航向角 x10（0.1 度）*/
-                  (int)(g_dbg.v * 10.0f),          /* V : 前进分量 x10 */
-                  (int)(g_dbg.w * 10.0f),          /* W : 转向分量 x10 */
-                  (int)g_dbg.tgt_l,                /* TL: 左轮目标 mm/s */
-                  (int)g_dbg.tgt_r,                /* TR: 右轮目标 mm/s */
+      n = sprintf(b, "st=%u Y=%d T=%d E=%d W=%d L=%d R=%d kk=%u Vb=%d\r\n",
+                  (unsigned)g_dbg.state,           /* st: 2=正在回正 1=待命 */
+                  (int)(g_dbg.yaw * 10.0f),        /* Y : 当前航向 x10（0.1度，0 = 正对中心）*/
+                  (int)(g_dbg.turn_tgt * 10.0f),   /* T : 本次要转的角度 x10 */
+                  (int)(g_dbg.turn_err * 10.0f),   /* E : 还差多少度 x10（到 0 就停）*/
+                  (int)(g_dbg.w * 10.0f),          /* W : 转向量 x10 */
                   (int)g_dbg.spd_l,                /* L : 左轮实测 mm/s */
                   (int)g_dbg.spd_r,                /* R : 右轮实测 mm/s */
-                  (int)(kx * 1000.0f),             /* kx: 像素->角度灵敏度 x1000 */
-                  (int)(ky * 1000.0f),             /* ky: 前后误差 -> 前进量 x1000 */
                   (unsigned)Motor_GetKickPct(),    /* kk: 学到的起转占空比 % */
-                  (int)(Motor_GetVbat() * 10.0f),  /* Vb: 反算的电池电压 x10（0.1V）*/
-                  (unsigned)Motor_GetTestDuty());  /* d : D 测试模式占空比，正常应为 0 */
+                  (int)(Motor_GetVbat() * 10.0f)); /* Vb: 电池电压 x10（0.1V）*/
       HAL_UART_Transmit(&huart3, (uint8_t *)b, (uint16_t)n, 20);
     }
 

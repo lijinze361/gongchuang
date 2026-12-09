@@ -253,6 +253,7 @@ static void comm_feed(const uint8_t *data, uint16_t len)
  *     AX       立即停车（等价于二进制 08）
  *     W<amp>,<hz x10>,<ms>  原地摆头：振幅(度)、频率x10、时长ms
  *     SC       打散序列：转45 -> 前进200cm -> 转225 -> 前进50cm -> 转270 -> 前进50cm
+ *     H        车头回正到起始朝向（正对场地中心），500ms 打印一次回正调试信息
  *                         例：W20,5,3000 = 左右各 20 度，0.5Hz，摇 3 秒
  *
  *   例：PD40   TK500   TW20   pd=40   都可以
@@ -348,6 +349,14 @@ static void comm_ascii_line(const char *s, uint8_t n)
     /* ---------- 单字母 ---------- */
     if (nl == 1u)
     {
+        /* H：无参数 —— 车头回正到起始朝向（开机时正对场地中心的方向）*/
+        if ((nm[0] == 'H') && (got == 0u))
+        {
+            Control_ReAim();
+            comm_echo("H", 0);
+            return;
+        }
+
         if (got == 0u) { return; }
 
         if (nm[0] == 'X')
