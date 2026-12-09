@@ -53,14 +53,14 @@ extern "C" {
 #define CTRL_TURN_KP       (0.4f)     /* 角度误差(度) -> 转向量（原 2.5，太高会振荡）*/
 #define CTRL_TURN_KD       (0.04f)    /* 角速度阻尼（用陀螺仪 wz，无噪声）；若振荡加剧改成 -0.04 */
 #define CTRL_TURN_TOL_DEG  (1.5f)     /* 误差小于它算完成（原 3.0）*/
-#define CTRL_TURN_MAX_W    (6.0f)     /* 转动速度上限（原 25，约 75°/s）*/
+#define CTRL_TURN_MAX_W    (8.0f)     /* 转动速度上限（原 25，约 75°/s；8≈100°/s）*/
 #define CTRL_TURN_BRAKE_TICKS (5u)    /* 到位后刹车拍数（5 × 20ms = 100ms）*/
 #define CTRL_TURN_MS_PER_DEG (40.0f)  /* 满速约 75°/s，1 度 ≈ 40ms，用来放宽多圈转角的超时 */
 
 /* ================= 盲走距离（MOVE_CM） ================= */
-#define CTRL_MOVE_SPEED    (20)       /* 盲走时的逻辑速度（慢速版）*/
+#define CTRL_MOVE_SPEED    (40)       /* 盲走时的逻辑速度（慢速版；20≈350mm/s，40≈700mm/s）*/
 #define CTRL_CM_TO_MM      (10.0f)    /* 协议单位：1 = 1cm -> 10mm */
-#define CTRL_MOVE_DECEL_MMPS2 (800.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速 */
+#define CTRL_MOVE_DECEL_MMPS2 (1200.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速 */
                                          /* 调小=减速更缓更远、不点头；调大=停得急、可能点头 */
 
 /* ================= 速度环（编码器闭环，消除左右轮速度差） ================= */
