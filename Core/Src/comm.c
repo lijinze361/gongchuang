@@ -64,6 +64,7 @@ static volatile uint32_t s_asc_drop;
 static volatile int16_t  s_x_px;
 static volatile int16_t  s_y_px;
 static volatile uint8_t  s_grab;
+static volatile uint32_t s_grab_seq;      /* 每收到一次 03 就 +1：让手动的 G<deg> 交还控制权 */
 static volatile uint8_t  s_cam;
 static volatile uint32_t s_last_rx_ms;
 
@@ -308,6 +309,7 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
 
     case CMD_GRAB:
         s_grab = (uint8_t)((val != 0) ? 1u : 0u);
+        s_grab_seq++;
         break;
 
     case CMD_CAM_ANGLE:
@@ -461,6 +463,7 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *
  *   电机 / 调试：
  *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
+ *     G<n>     夹爪舵机角度 0~180（找机械限位；上位机发 03 后交还）
  *     KR       把学到的起转值重置回按当前电压算的猜测值
  *     DV<n>    直行末段减速度 mm/s^2       默认 2000
  *     VA<n>    起步斜坡 ×10（单位/拍）      默认 8
@@ -568,6 +571,14 @@ static void comm_ascii_line(const char *s, uint8_t n)
             if (val > 100) { val = 100; }
             Motor_TestDuty((uint8_t)val);
             comm_echo("D", val);
+        }
+        else if (nm[0] == 'G')
+        {
+            /* G<deg>：夹爪舵机直接打到 0~180 度（找机械限位用）*/
+            if (val < 0)   { val = 0; }
+            if (val > 180) { val = 180; }
+            Control_SetGrabAngle((uint8_t)val);
+            comm_echo("G", val);
         }
         return;
     }
@@ -826,6 +837,7 @@ void Comm_ResetVision(void)
 int16_t  Comm_GetXpx(void)        { return s_x_px; }
 int16_t  Comm_GetYpx(void)        { return s_y_px; }
 uint8_t  Comm_GetGrab(void)       { return s_grab; }
+uint32_t Comm_GetGrabSeq(void)    { return s_grab_seq; }
 uint8_t  Comm_GetCamAngle(void)   { return s_cam; }
 uint32_t Comm_GetLastRxMs(void)   { return s_last_rx_ms; }
 uint32_t Comm_GetRxCount(void)    { return s_rx_count; }

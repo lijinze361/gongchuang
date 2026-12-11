@@ -127,6 +127,9 @@ void Control_Init(void);
 void Control_Update(void);
 
 
+/* 串口 G<deg>：手动把夹爪舵机打到指定角度（0~180），用于找机械限位 */
+void Control_SetGrabAngle(uint8_t deg);
+
 /* 立即停车并回到 IDLE */
 void Control_Stop(void);
 

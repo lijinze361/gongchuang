@@ -61,6 +61,9 @@ static uint8_t  s_cam_last;
 static uint8_t  s_grab_last;
 static uint32_t s_grab_ms;        /* 开始关夹爪的时刻 */
 static uint8_t  s_grab_relaxed;   /* 1 = 已停信号（舵机自由）*/
+static volatile uint16_t s_grab_manual;     /* 串口 G<deg> 指定的夹爪 CCR */
+static volatile uint8_t  s_grab_manual_en;  /* 1 = 手动角度优先，上位机发 03 后交还 */
+static volatile uint32_t s_grab_seq_seen;  /* 进入手动模式时看到的 03 计数 */
 
 /* 视觉追踪增益（运行时可改）*/
 static float s_kp_x = CTRL_KP_X;
@@ -135,6 +138,21 @@ static void servo_update(void)
                      + ((uint32_t)cam * ((uint32_t)SERVO_CAM_CCR_80DEG - (uint32_t)SERVO_CAM_CCR_0DEG)) / 80u;
         __HAL_TIM_SET_COMPARE(&htim9, TIM_CHANNEL_1, ccr);
         g_dbg.cam_ccr = (uint16_t)ccr;
+    }
+
+    /* 手动角度优先（串口 G<deg>）：只要上位机再发一帧 03 就交还自动逻辑 */
+    if (s_grab_manual_en != 0u)
+    {
+        if (Comm_GetGrabSeq() != s_grab_seq_seen)
+        {
+            s_grab_manual_en = 0u;
+        }
+        else
+        {
+            __HAL_TIM_SET_COMPARE(&htim9, TIM_CHANNEL_2, s_grab_manual);
+            g_dbg.grab_ccr = s_grab_manual;
+            return;                     /* 手动模式：不跑下面的自动开关/松劲逻辑 */
+        }
     }
 
     if (grab != s_grab_last)
@@ -272,6 +290,22 @@ void Control_GetKp(float *kp_x, float *kp_y)
 {
     if (kp_x) { *kp_x = s_kp_x; }
     if (kp_y) { *kp_y = s_kp_y; }
+}
+
+/* 串口 G<deg>：把夹爪舵机直接打到指定角度（0~180），用来找机械限位。
+ * 只置变量，真正的 CCR 由 20ms 节拍的 servo_update 写，避免和中断抢外设。*/
+void Control_SetGrabAngle(uint8_t deg)
+{
+    uint32_t ccr;
+
+    if (deg > 180u) { deg = 180u; }
+
+    /* 舵机：500us = 0 度，2500us = 180 度（CCR 单位就是 us）*/
+    ccr = 500u + ((uint32_t)deg * 2000u) / 180u;
+
+    s_grab_manual    = (uint16_t)ccr;
+    s_grab_seq_seen  = Comm_GetGrabSeq();    /* 之后只要来一帧 03 就交还 */
+    s_grab_manual_en = 1u;
 }
 
 /* 立即停车：断输出、清状态与积分（08 / AX 走这里）*/
