@@ -31,10 +31,6 @@ static volatile uint32_t s_last_rx_ms;
 
 /* ---------- 一次性事件 ---------- */
 static volatile uint8_t  s_stop_req;         /* 收到 08 停车请求 */
-static volatile uint8_t  s_step_new;         /* A 命令：一步动作待执行 */
-static volatile int16_t  s_step_deg;         /* 转角（度，正=顺时针）*/
-static volatile int16_t  s_step_cm;          /* 距离（cm，正=前进）*/
-static volatile int16_t  s_step_spd;         /* 速度（mm/s，0=默认）*/
 static volatile uint8_t  s_turn_angle_new;
 static volatile int16_t  s_turn_angle;
 static volatile uint8_t  s_move_cm_new;
@@ -128,7 +124,6 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
          * 并丢弃还没执行的一次性命令，否则停车后还会蹦出来执行一次。*/
         s_turn_angle_new = 0u;
         s_move_cm_new    = 0u;
-        s_step_new       = 0u;
         s_stop_req       = 1u;
         break;
 
@@ -234,32 +229,27 @@ static void comm_feed(const uint8_t *data, uint16_t len)
 /* ============================================================
  * USART3 上的 ASCII 命令（运行时调参，115200；不用回车，50ms 无新字符即结束）
  *
- *   单字母（兼容原有）：
- *     X<n>     转向灵敏度 kx ×1000        默认 10（16px = 1°）
+ *   视觉追踪参数：
+ *     X<n>     转向灵敏度 kx ×1000        默认 4（40px = 1°）
  *     Y<n>     前进增益   ky ×1000        默认 25
- *     D<n>     原始占空比测试 0~100（上位机停发时才生效）
- *
- *   双字母：
  *     PD<n>    左右已对准死区（像素）      默认 20
  *     PY<n>    前后已对准死区（像素）      默认 20
  *     TK<n>    追踪转向 KP ×1000           默认 400
  *     TD<n>    追踪转向 KD ×1000           默认 40
  *     TW<n>    转向速度上限 ×10            默认 30
  *     TT<n>    停转容差（度）×10           默认 15
- *     （电池电压不用设：程序用学到的起转占空比自动反算，调试行 Vb= 可看）
- *     KR       把学到的起转值重置回按当前电压算的猜测值
- *     A<deg>,<cm>,<mm/s>  一步动作：先转 deg 度，再走 cm 厘米，速度 mm/s
- *                         例：A0,150,1200 = 直行 150cm 满速；A90,0,0 = 右转 90 度
- *     AX       立即停车（等价于二进制 08）
- *     W<amp>,<hz x10>,<ms>  原地摆头：振幅(度)、频率x10、时长ms
- *     SC       打散序列：转45 -> 前进200cm -> 转225 -> 前进50cm -> 转270 -> 前进50cm
- *     H        车头转到"当前位置指向正方形中心"的方位（里程计+陀螺仪），500ms 打印调试
- *                         例：W20,5,3000 = 左右各 20 度，0.5Hz，摇 3 秒
  *
- *   例：PD40   TK500   TW20   pd=40   都可以
+ *   电机 / 调试：
+ *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
+ *     KR       把学到的起转值重置回按当前电压算的猜测值
+ *     DV<n>    直行末段减速度 mm/s^2       默认 2000
+ *     VA<n>    起步斜坡 ×10（单位/拍）      默认 8
+ *     AX       立即停车（等价于二进制 08）
+ *
+ *   例：PD25   TK500   TW20   pd=25   都可以（大小写不敏感）
  *   每条成功的命令都会回显一行  #TK=400
  * ============================================================ */
-#define COMM_CMD_MAX   24u     /* 一条 ASCII 命令最长字符数（A-180,-200,1000 = 15）*/
+#define COMM_CMD_MAX   16u     /* 一条 ASCII 命令最长字符数（PD100 / TK10000 等最多 7 个）*/
 static char    s_acmd[COMM_CMD_MAX];
 static volatile uint8_t s_acmd_len;
 static volatile uint32_t s_acmd_ms;      /* 最后一个字符到达时刻 */
@@ -270,19 +260,32 @@ static volatile uint8_t s_echo_len;
 
 static void comm_echo(const char *cmd, int32_t val)
 {
-    int n = sprintf(s_echo, "#%s=%ld\r\n", cmd, (long)val);
+    char     tmp[20];
+    uint32_t pm = __get_PRIMASK();
+    int n = sprintf(tmp, "#%s=%ld\r\n", cmd, (long)val);
 
-    if (n > 0) { s_echo_len = (uint8_t)n; }
+    if (n <= 0) { return; }
+
+    __disable_irq();
+    memcpy(s_echo, tmp, (size_t)n);
+    s_echo_len = (uint8_t)n;
+    __set_PRIMASK(pm);
 }
 
 uint8_t Comm_GetEcho(char *buf)
 {
-    uint8_t len = s_echo_len;
+    uint32_t pm = __get_PRIMASK();
+    uint8_t  len;
 
-    if (len == 0u) { return 0u; }
+    __disable_irq();
+    len = s_echo_len;
+    if (len != 0u)
+    {
+        memcpy(buf, s_echo, len);
+        s_echo_len = 0u;
+    }
+    __set_PRIMASK(pm);
 
-    memcpy(buf, s_echo, len);
-    s_echo_len = 0u;
     return len;
 }
 
@@ -349,14 +352,6 @@ static void comm_ascii_line(const char *s, uint8_t n)
     /* ---------- 单字母 ---------- */
     if (nl == 1u)
     {
-        /* H：无参数 —— 车头回正到起始朝向（开机时正对场地中心的方向）*/
-        if ((nm[0] == 'H') && (got == 0u))
-        {
-            Control_ReAim();
-            comm_echo("H", 0);
-            return;
-        }
-
         if (got == 0u) { return; }
 
         if (nm[0] == 'X')
@@ -376,18 +371,6 @@ static void comm_ascii_line(const char *s, uint8_t n)
             Motor_TestDuty((uint8_t)val);
             comm_echo("D", val);
         }
-        else if (nm[0] == 'A')
-        {
-            /* A<转角>,<距离cm>,<速度mm/s>：一步动作，先转后走 */
-            Comm_QueueStep((int16_t)sval[0], (int16_t)sval[1], (int16_t)sval[2]);
-            comm_echo("A", val);
-        }
-        else if (nm[0] == 'W')
-        {
-            /* W<振幅>,<频率x10>,<时长ms>：原地摆头，把物块摇散 */
-            Control_StartWiggle((int16_t)sval[0], (int16_t)sval[1], (int16_t)sval[2]);
-            comm_echo("W", val);
-        }
         return;
     }
 
@@ -401,17 +384,11 @@ static void comm_ascii_line(const char *s, uint8_t n)
         return;
     }
 
-    if ((nm[0] == 'S') && (nm[1] == 'C'))
-    {
-        Control_StartScatter();      /* 6 步打散序列，排队执行 */
-        comm_echo("SC", 0);
-        return;
-    }
-
     if ((nm[0] == 'A') && (nm[1] == 'X'))
     {
+        s_turn_angle_new = 0u;       /* 和 08 一样：丢弃还没执行的一次性命令 */
+        s_move_cm_new    = 0u;
         s_stop_req = 1u;             /* 和二进制 08 同一条停车路径 */
-        s_step_new = 0u;
         comm_echo("AX", 0);
         return;
     }
@@ -557,9 +534,17 @@ void Comm_SendTask(void)
     /* ASCII 命令：50ms 没有新字符就当一条命令结束（不依赖终端发回车）*/
     if ((s_acmd_len > 0u) && ((HAL_GetTick() - s_acmd_ms) >= 50u))
     {
-        uint8_t n = s_acmd_len;
+        char     tmp[COMM_CMD_MAX];
+        uint32_t pm   = __get_PRIMASK();
+        uint8_t  n;
+
+        __disable_irq();                  /* 取走这一行，避免和中断里继续追加字符打架 */
+        n = s_acmd_len;
+        memcpy(tmp, s_acmd, n);
         s_acmd_len = 0u;
-        comm_ascii_line(s_acmd, n);
+        __set_PRIMASK(pm);
+
+        comm_ascii_line(tmp, n);
     }
 
     /* 定距直行完成回包：07, 0 */
@@ -598,45 +583,51 @@ uint32_t Comm_GetLogDrop(void) { return s_log_drop; }
 
 bool Comm_TakeTurnAngle(int16_t *deg)
 {
-    if (!s_turn_angle_new) { return false; }
-    s_turn_angle_new = 0u;
-    if (deg) { *deg = s_turn_angle; }
-    return true;
+    uint32_t pm = __get_PRIMASK();
+    bool ok;
+
+    __disable_irq();                       /* 与 USART 中断互斥，避免刚置位就被清掉 */
+    ok = (s_turn_angle_new != 0u);
+    if (ok)
+    {
+        s_turn_angle_new = 0u;
+        if (deg) { *deg = s_turn_angle; }
+    }
+    __set_PRIMASK(pm);
+
+    return ok;
 }
 
-bool Comm_TakeMoveCm(int16_t *cm)
-{
-    if (!s_move_cm_new) { return false; }
-    s_move_cm_new = 0u;
-    if (cm) { *cm = s_move_cm; }
-    return true;
-}
-
+bool Comm_TakeMoveCm(int16_t *cm)
+{
+    uint32_t pm = __get_PRIMASK();
+    bool ok;
+
+    __disable_irq();
+    ok = (s_move_cm_new != 0u);
+    if (ok)
+    {
+        s_move_cm_new = 0u;
+        if (cm) { *cm = s_move_cm; }
+    }
+    __set_PRIMASK(pm);
+
+    return ok;
+}
+
 /* 08 停车请求：读后自动清除（由 Control_Update 在主控制节拍里消费，
  * 避免在串口中断里直接动状态机 / PWM）*/
-void Comm_QueueStep(int16_t deg, int16_t cm, int16_t mmps)
-{
-    s_step_deg = deg;
-    s_step_cm  = cm;
-    s_step_spd = mmps;
-    s_step_new = 1u;
-}
-
-bool Comm_TakeStep(int16_t *deg, int16_t *cm, int16_t *mmps)
-{
-    if (!s_step_new) { return false; }
-    s_step_new = 0u;
-    if (deg)  { *deg  = s_step_deg; }
-    if (cm)   { *cm   = s_step_cm;  }
-    if (mmps) { *mmps = s_step_spd; }
-    return true;
-}
-
 bool Comm_TakeStop(void)
 {
-    if (!s_stop_req) { return false; }
-    s_stop_req = 0u;
-    return true;
+    uint32_t pm = __get_PRIMASK();
+    bool ok;
+
+    __disable_irq();
+    ok = (s_stop_req != 0u);
+    if (ok) { s_stop_req = 0u; }
+    __set_PRIMASK(pm);
+
+    return ok;
 }
 
 
@@ -648,7 +639,6 @@ void Comm_SendStart(uint8_t v)
     s_start_val     = v;
     s_start_pending = 1u;
     s_start_wait_pc = 0u;
-    s_start_wait_pc = 0u;       /* 手动触发（按键）不等 PC */
 }
 
 void Comm_QueueStraightDone(void)

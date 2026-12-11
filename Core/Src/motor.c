@@ -42,8 +42,8 @@
 #define MOTOR_STALL_TICKS   15u   /* 连续 15 拍（300ms）没转才加大一档，避免换向时误加 */
 #define MOTOR_DZ_RATIO      (MOTOR_DZ_VOLT / MOTOR_KICK_VOLT)   /* 6.67/6.95 = 0.96 */
 
-/* 运行时电池电压：可用串口 VB 命令改（单位 0.01V，如 VB1115 = 11.15V）
- * 一旦接了电池 ADC，这里直接取实测值即可。*/
+/* 运行时电池电压的初始猜测：没有 ADC，也不用手设 ——
+ * 程序用编码器学到的起转占空比反算（见 Motor_GetVbat），调试行 Vb= 可看。*/
 static float s_vbat = MOTOR_VBAT_NOM;
 
 /**
@@ -207,13 +207,12 @@ int16_t Motor_GetPwm(int16_t speed)
 static volatile uint8_t s_test_pct = 0u;   /* 0 = 不在测试模式 */
 
 /* 调试：当前学到的起转占空比（0~100%，取两轮较大值）*/
-uint8_t Motor_GetKickPct(void)
-{
-    int16_t k = (s_adj_l.kick > s_adj_r.kick) ? s_adj_l.kick : s_adj_r.kick;
-
-    return (uint8_t)(((int32_t)k * 100) / MOTOR_DUTY_MAX);
-}
-
+uint8_t Motor_GetKickPct(void)
+{
+    int16_t k = (s_adj_l.kick > s_adj_r.kick) ? s_adj_l.kick : s_adj_r.kick;
+
+    return (uint8_t)(((int32_t)k * 100) / MOTOR_DUTY_MAX);
+}
 /* 电池电压（不测，用学到的起转占空比反算）：
  *   kick = MOTOR_KICK_VOLT / vbat * MOTOR_DUTY_MAX  =>  vbat = MOTOR_KICK_VOLT * MOTOR_DUTY_MAX / kick
  * 学到的值越高说明电压越低。还没学过时返回初始猜测。*/
@@ -239,7 +238,8 @@ void Motor_TestDuty(uint8_t pct)
 {
     if (pct > 100u) { pct = 100u; }
     s_test_pct = pct;
-    if (pct == 0u) { Motor_Stop(); }
+    /* D0 时这里不直接写 PWM：本函数可能在串口中断里被调用，
+       下一个 20ms 控制节拍会走正常状态机，自然把输出接管回来。*/
 }
 
 uint8_t Motor_GetTestDuty(void)

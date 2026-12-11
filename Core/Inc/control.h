@@ -29,12 +29,11 @@ extern "C" {
                                          0 -> 20 约 400ms；只限加速，减速/停车立即跟随 */
 #define CTRL_V_STOP_STEP   (2.0f)     /* 08 停车时轮速目标每 20ms 最多减多少（单位/拍），
                                          20 -> 0 约 200ms；调大停得更快、更颠 */
-#define CTRL_W_MAX         (30.0f)    /* 转向量限幅（慢速版，摇摆就再调小）*/
 
 /* ---------- 视觉 -> 陀螺仪闭环转向 ----------
  * 视觉（10Hz）只负责给出"目标航向角"，实际转多少、什么时候停交给陀螺仪闭环（50Hz），
  * 所以转向精度不再受视觉帧率限制，也不会因为轮子死区只能"全速甩"。*/
-#define CTRL_PX2DEG_K      (6.25f)    /* 角度(deg) = 像素 × kx × 6.25；kx=0.010 时 16px = 1° */
+#define CTRL_PX2DEG_K      (6.25f)    /* 角度(deg) = 像素 × kx × 6.25；kx=0.004 时 40px = 1° */
 #define CTRL_TRK_KP        (0.40f)    /* 角度误差(度) -> 转向量（沿用定角转向 KP）*/
 #define CTRL_TRK_KD        (0.04f)    /* 角速度阻尼，抑制过冲（沿用定角转向 KD）*/
 #define CTRL_TRK_MAX_W     (3.0f)     /* 追踪转向速度上限（3 -> 约 77°/s）*/
@@ -111,8 +110,6 @@ typedef struct
     int32_t  total_l;     /* 左轮累计计数 */
     int32_t  total_r;     /* 右轮累计计数 */
     float    yaw;         /* 航向角（度）*/
-    float    pos_x;       /* 里程计 X mm（右正）*/
-    float    pos_y;       /* 里程计 Y mm（前正）*/
     float    turn_err;    /* 定角转向的剩余误差（度），只在 st=2 时有效 */
     float    turn_tgt;    /* 定角转向的目标航向（度）*/
 
@@ -133,21 +130,6 @@ void Control_Update(void);
 /* 立即停车并回到 IDLE */
 void Control_Stop(void);
 
-/* 开始摆头（调试用：USART3 发 W<振幅>,<频率x10>,<时长ms>）
- * 原地左右摇，用来把物块摇散。只置标志，由 20ms 控制节拍执行 */
-void Control_StartWiggle(int16_t amp_x10, int16_t hz_x10, int16_t dur_ms);
-
-/* 开始打散（SC 命令）：转45 -> 200cm -> 转225 -> 50cm -> 转270 -> 50cm */
-void Control_StartScatter(void);
-
-/* ---------- 场地 ----------
- * 正方形边长 3m，车从顶点出发、车头正对中心
- * 顶点到中心 = 3000 / sqrt(2) = 2121 mm */
-#define CTRL_FIELD_CENTER_MM  (2121.0f)
-
-/* 车头转到"当前位置指向正方形中心"的方位（用里程计+陀螺仪算）：H 命令触发
- * 只置标志，由 20ms 控制节拍执行 */
-void Control_ReAim(void);
 
 /* ---- 盲动作参数运行时调整（USART3 ASCII）----
  *   DV<n>   直行末段减速 mm/s^2（200~6000），越大停得越急越准

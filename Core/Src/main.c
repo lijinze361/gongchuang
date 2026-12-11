@@ -240,8 +240,10 @@ int main(void)
         Comm_RxWatchdog();
         GYRO_RxWatchdog();
       }
-    }
-
+    }
+
+
+
     /* ===== ASCII 调参命令回显：证明命令被识别了（#TK=400）===== */
     {
       char    eb[24];
@@ -273,7 +275,7 @@ int main(void)
       Comm_SendStart(1u);
     }
 
-    /* ===== 每 500ms 打印【车头回正】相关调试信息 ===== */
+    /* ===== 每 500ms 打印调试信息 ===== */
     if ((HAL_GetTick() - last_rep_ms) >= SRV_REPORT_MS)
     {
       char b[128];
@@ -281,16 +283,24 @@ int main(void)
 
       last_rep_ms = HAL_GetTick();
 
-      n = sprintf(b, "st=%u X=%d Y=%d H=%d E=%d W=%d L=%d R=%d Vb=%d\r\n",
-                  (unsigned)g_dbg.state,           /* st: 2=正在回正 1=待命 */
-                  (int)g_dbg.pos_x,                /* X : 里程计横向 mm（右正，0 = 在对角线上）*/
-                  (int)g_dbg.pos_y,                /* Y : 里程计纵向 mm（前正，理论 = 走过的距离）*/
-                  (int)(g_dbg.yaw * 10.0f),        /* H : 当前航向 x10（0.1度，0 = 开机朝向）*/
-                  (int)(g_dbg.turn_err * 10.0f),   /* E : 还差多少度 x10（到 0 就停）*/
-                  (int)(g_dbg.w * 10.0f),          /* W : 转向量 x10 */
+      float kx, ky;
+      Control_GetKp(&kx, &ky);
+
+      n = sprintf(b, "st=%u I1=%d I2=%d V=%d W=%d TL=%d TR=%d L=%d R=%d kx=%d ky=%d kk=%u Vb=%d d=%u\r\n",
+                  (unsigned)g_dbg.state,
+                  (int)g_dbg.y_px,                 /* I1: 前后误差 px */
+                  (int)g_dbg.x_px,                 /* I2: 转向误差 px */
+                  (int)(g_dbg.v * 10.0f),          /* V : 前进分量 x10 */
+                  (int)(g_dbg.w * 10.0f),          /* W : 转向分量 x10 */
+                  (int)g_dbg.tgt_l,                /* TL: 左轮目标 mm/s */
+                  (int)g_dbg.tgt_r,                /* TR: 右轮目标 mm/s */
                   (int)g_dbg.spd_l,                /* L : 左轮实测 mm/s */
                   (int)g_dbg.spd_r,                /* R : 右轮实测 mm/s */
-                  (int)(Motor_GetVbat() * 10.0f)); /* Vb: 电池电压 x10（0.1V）*/
+                  (int)(kx * 1000.0f),             /* kx x1000 */
+                  (int)(ky * 1000.0f),             /* ky x1000 */
+                  (unsigned)Motor_GetKickPct(),    /* kk: 学到的起转占空比 % */
+                  (int)(Motor_GetVbat() * 10.0f),  /* Vb: 电池电压 x10 */
+                  (unsigned)Motor_GetTestDuty());  /* d : D 测试占空比（正常 0）*/
       HAL_UART_Transmit(&huart3, (uint8_t *)b, (uint16_t)n, 20);
     }
 
