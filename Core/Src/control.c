@@ -51,7 +51,8 @@ static uint32_t s_oneshot_limit_ms;/* 本次动作的时间上限（大角度转
 static int32_t  s_move_last_enc;   /* MOVE 堵转检测用 */
 
 /* 直行参数（DV / VA 命令可调）*/
-static float   s_move_speed = (float)CTRL_MOVE_SPEED;   /* MOVE 用的逻辑速度 */
+static float   s_move_speed = (float)CTRL_MOVE_SPEED;   /* 本次直行巡航速度（单位）*/
+static float   s_move_ramp  = CTRL_V_RAMP_STEP;          /* 本次直行起步斜坡（单位/拍）*/
 static float   s_move_decel = CTRL_MOVE_DECEL_MMPS2;   /* 直行末段减速（DV 命令可改）*/
 static float   s_v_ramp_step = CTRL_V_RAMP_STEP;      /* 起步斜坡（VA 命令可改）*/
 static uint32_t s_move_last_ms;
@@ -386,7 +387,7 @@ void Control_SetWheelSpeed(float left, float right)
 
 /* 前进分量斜坡：起步时目标每拍最多涨 CTRL_V_RAMP_STEP，避免从静止一步
    跳到满速把前轮卸载（后退时车头抬起）。减速和停车不拖，立即跟随目标。 */
-static float ramp_v(float tgt)
+static float ramp_v(float tgt, float step)
 {
     if ((tgt * s_v_ramp) < 0.0f)
     {
@@ -398,8 +399,8 @@ static float ramp_v(float tgt)
     {
         float d = tgt - s_v_ramp;
 
-        if (d >  s_v_ramp_step) { d =  s_v_ramp_step; }
-        if (d < -s_v_ramp_step) { d = -s_v_ramp_step; }
+        if (d >  step) { d =  step; }
+        if (d < -step) { d = -step; }
         s_v_ramp += d;
     }
     else
@@ -432,6 +433,31 @@ void Control_SetVRamp(float step)
     s_v_ramp_step = step;
 }
 
+/* 定距直行：距离越短，巡航速度与起步斜坡越小（短距离不允许满速冲）
+ *   15cm 以下：v_max = sqrt(2*a*d*0.8^2)，即“本段内留 20% 余量能停住”
+ *   起步斜坡：约 0.35s 到达巡航速度，短距离也不会一脚油门 */
+static void move_set_limits(void)
+{
+    float total_mm = fabsf((float)s_move_target) * ENCODER_MM_PER_COUNT;
+
+    if (total_mm < 150.0f)
+    {
+        float vmax_mmps = sqrtf(2.0f * s_move_decel * total_mm * 0.64f);
+
+        if (vmax_mmps > 1050.0f) { vmax_mmps = 1050.0f; }
+        if (vmax_mmps < 150.0f)  { vmax_mmps = 150.0f; }
+
+        s_move_speed = vmax_mmps / SPD_MMPS_PER_UNIT;
+
+        s_move_ramp  = s_move_speed / 17.5f;      /* 0.35s 到速 */
+        if (s_move_ramp < 0.3f) { s_move_ramp = 0.3f; }
+    }
+    else
+    {
+        s_move_speed = (float)CTRL_MOVE_SPEED;
+        s_move_ramp  = s_v_ramp_step;
+    }
+}
 /* ============================================================
  * 20ms 周期调用
  * ============================================================ */
@@ -550,8 +576,8 @@ void Control_Update(void)
     {
         s_turn_active = 0u;
         s_move_active = 1u;
-        s_move_speed  = (float)CTRL_MOVE_SPEED;      /* 07 命令用默认速度 */
         s_move_target = (int32_t)(((float)tmp * CTRL_CM_TO_MM) / ENCODER_MM_PER_COUNT);
+        move_set_limits();                           /* 按距离决定巡航速度与起步斜坡 */
         s_move_start  = enc_avg();
         s_brake_cnt   = CTRL_TURN_BRAKE_TICKS;       /* 到位先刹车 */
         s_state       = CTRL_MOVE;
@@ -726,7 +752,7 @@ void Control_Update(void)
                 }
             }
 
-            sp = ramp_v(sp);            /* 加速斜坡（减速是立即跟随的）*/
+            sp = ramp_v(sp, s_move_ramp);   /* 加速斜坡（减速立即跟随）*/
             Control_SetWheelSpeed(sp, sp);
             s_v_out = sp;
             s_w_out = 0.0f;
@@ -785,7 +811,7 @@ void Control_Update(void)
         if (fabsf(dy) < s_pix_dead_y) { v = 0.0f; }
         if (v >  CTRL_V_MAX) { v =  CTRL_V_MAX; }
         if (v < -CTRL_V_MAX) { v = -CTRL_V_MAX; }
-        v = ramp_v(v);
+        v = ramp_v(v, s_v_ramp_step);
 
         Control_SetWheelSpeed(v + w, v - w);
 
