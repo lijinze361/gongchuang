@@ -2,9 +2,11 @@
 
 #include <limits>
 #include <memory>
+#include <opencv2/imgproc.hpp>
 
 #include <rclcpp/rclcpp.hpp>
 #include <robot_interfaces/msg/safety_detection.hpp>
+#include <robot_interfaces/msg/state.hpp>
 #include <sensor_msgs/image_encodings.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <std_srvs/srv/set_bool.hpp>
@@ -13,12 +15,14 @@ class SafetyDetectorNode : public rclcpp::Node {
 public:
   SafetyDetectorNode() : Node("safety_detector_node") {
     for (std::size_t i = 0; i < vision_pkg::hsv_names.size(); ++i) {
-      const auto &range = vision_pkg::default_hsv[i];
+      const auto &range = vision_pkg::hsv_defaults[i];
       const auto values = declare_parameter("hsv." + std::string(vision_pkg::hsv_names[i]),
         std::vector<int64_t>(range.begin(), range.end()));
       vision_pkg::HsvRange parsed{};
       if (!read_range(values, parsed)) throw std::invalid_argument("Invalid HSV bounds");
     }
+    min_safety_ = declare_parameter("min_safety", vision_pkg::default_min_safety);
+    match_ratio_ = declare_parameter("match_ratio", vision_pkg::default_match_ratio);
     hsv_callback_ = add_on_set_parameters_callback([](const std::vector<rclcpp::Parameter> &parameters) {
       rcl_interfaces::msg::SetParametersResult result;
       result.successful = true;
@@ -34,9 +38,18 @@ public:
       }
       return result;
     });
-    publisher_ = create_publisher<Detection>("vision/safety_detection", rclcpp::SensorDataQoS().keep_last(1));
+    publisher_ = create_publisher<Detection>("vision/safety_detection", rclcpp::SensorDataQoS());
+    robot_ = create_subscription<robot_interfaces::msg::State>("robot/state", rclcpp::QoS(1).transient_local(),
+      [this](const robot_interfaces::msg::State &state) { team_ = state.team; });
+    paired_ = declare_parameter("paired", false);
+    set_enabled(paired_);
     service_ = create_service<SetBool>("vision/safety_detector/enable",
       [this](const SetBool::Request::SharedPtr request, SetBool::Response::SharedPtr response) {
+        if (paired_ && !request->data) {
+          response->success = false;
+          response->message = "perception requires safety regions";
+          return;
+        }
         set_enabled(request->data);
         response->success = true;
         response->message = request->data ? "enabled" : "disabled";
@@ -61,7 +74,7 @@ private:
     if (!enabled) {
       camera_.reset();
     } else if (!camera_) {
-      camera_ = create_subscription<Image>("camera/image", rclcpp::SensorDataQoS().keep_last(1),
+      camera_ = create_subscription<Image>(paired_ ? "vision/inference_image" : "camera/image", rclcpp::SensorDataQoS(),
         [this](Image::UniquePtr image) { detect(*image); });
     }
   }
@@ -75,16 +88,22 @@ private:
     try {
       const cv::Mat frame(static_cast<int>(image.height), static_cast<int>(image.width),
                           CV_8UC3, image.data.data(), image.step);
-      auto ranges = vision_pkg::default_hsv;
-      for (std::size_t i = 0; i < ranges.size(); ++i)
-        read_range(get_parameter("hsv." + std::string(vision_pkg::hsv_names[i])).as_integer_array(), ranges[i]);
-      const auto safety = detector_.detect(frame, ranges);
+      auto range = vision_pkg::default_hsv;
+      read_range(get_parameter("hsv.purple").as_integer_array(), range);
+      const auto safety = detector_.detect(frame, range, nullptr, min_safety_, match_ratio_);
       Detection detection;
       detection.header = image.header;
       detection.flag = safety.flag;
       detection.detected = safety.status.detected;
       detection.full = safety.status.full;
       detection.ok = safety.status.ok;
+      if (team_ == "red" || team_ == "blue") {
+        const auto color = team_ == "red" ? 1 : 2;
+        auto ground_range = vision_pkg::hsv_defaults[color];
+        read_range(get_parameter("hsv." + team_).as_integer_array(), ground_range);
+        detection.ground_team = team_;
+        detection.ground_ratio = detector_.check_ground(frame, ground_range);
+      }
       for (const auto &point : safety.polygon) {
         auto &pixel = detection.polygon.emplace_back();
         pixel.x = static_cast<float>(point.x);
@@ -97,8 +116,13 @@ private:
   }
 
   vision_pkg::SafetyDetector detector_;
+  double min_safety_{vision_pkg::default_min_safety};
+  double match_ratio_{vision_pkg::default_match_ratio};
   OnSetParametersCallbackHandle::SharedPtr hsv_callback_;
   rclcpp::Publisher<Detection>::SharedPtr publisher_;
+  bool paired_ = false;
+  std::string team_;
+  rclcpp::Subscription<robot_interfaces::msg::State>::SharedPtr robot_;
   rclcpp::Subscription<Image>::SharedPtr camera_;
   rclcpp::Service<SetBool>::SharedPtr service_;
 };

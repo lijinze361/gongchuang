@@ -498,6 +498,7 @@ void Control_Update(void)
         s_move_active = 0u;
         (void)Comm_TakeTurnAngle(&tmp);      /* 丢掉挂起的一次性命令 */
         (void)Comm_TakeMoveCm(&tmp);
+        Comm_ResetVision();                  /* 丢掉旧误差，恢复后不会先冲一下 */
 
         s_v_out = 0.0f;
         s_w_out = 0.0f;

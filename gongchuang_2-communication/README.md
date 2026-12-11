@@ -1,63 +1,48 @@
 ---
 date created: 2026-11-14  11：56
-date modified: 2026-11-15  14：42
+date modified: 2026-12-06
 ---
 # 项目说明
-这是 2027 工创赛的上位机代码仓库 [Kristinblue/gongchuang_2](https://github.com/Kristinblue/gongchuang_2)，从原工程转过来的，现在仍有很多没完善。
-服务运行在香橙派上，默认预览车上的摄像头。
+这是 2027 工创赛的上位机代码仓库 [Kristinblue/gongchuang_2](https://github.com/Kristinblue/gongchuang_2)
+下位机代码在https://github.com/Kristinblue/gongc
+
+这里主要用到单目RGB和陀螺仪的角度信息，定距定角度控制运动
 
 ## 一、环境说明
 - 香橙派系统：Ubuntu Jammy ARM64 / ROS 2 Humble
 - 电脑：Windows + WSL2 Ubuntu 22.04 / ROS 2 Humble
 - 主要语言：C++ 和 Python
 
-## 二、整体文件夹说明
-这是部分树形结构
+## 二、代码结构
+
 ```text
 .
-├─ src/
-│  ├─ action_pkg/          打散、GoTo 和任务流程
-│  ├─ communication_pkg/   STM32 串口、协议和反馈
-│  ├─ desktop_server_pkg/  HTTP 画面、状态和设置
+├─ src/                    ROS 2 功能包
+│  ├─ action_pkg/          任务流程、搜寻追踪、抓取和转运
+│  ├─ communication_pkg/   STM32 串口通信、动作指令和反馈
+│  ├─ desktop_server_pkg/  HTTP 预览、任务状态和串口信息
 │  ├─ robot_interfaces/    ROS 2 自定义消息
-│  ├─ robot_launch/        启动文件和 robot.yaml
-│  ├─ vision_pkg/          C++ 采图，Python 推理和感知
-│  ├─ tests_pkg/           单项测试，目前是靠近
-│  └─ README.md            功能包和启动说明
+│  ├─ robot_launch/        节点启动与参数配置
+│  ├─ tests_pkg/           追踪、搜寻抓取、相机、串口测试和采集
+│  └─ vision_pkg/          相机采图、YOLO 推理、感知和安全区识别
 ├─ tools/
-│  ├─ experiments/        算法实验
-│  ├─ laptop_server/      Windows Qt 客户端原型，待审批
-│  ├─ legacy/             迁移前的 Python 源码
-│  ├─ logs/               开发记录和本地运行日志
-│  ├─ build.sh            编译 ROS 2 工作区
-│  ├─ run.sh              启动 ROS 2 节点
-│  ├─ setup_pi.sh         准备香橙派的 RKNN 环境和模型
-│  └─ verify_preview.py   验证摄像头和 HTTP 预览
-├─ assets/                 项目资源
-│  └─ models/              RKNN / ONNX 权重，本地存放
-├─ build/                  本地编译中间文件
-├─ install/                本地安装结果
-├─ README.md
-└─ AGENTS.md
+│  ├─ laptop_server/       Windows Qt 客户端源码
+│  ├─ sim/                 仿真推流、场景裁剪与 ROS 接入
+│  ├─ experiments/         安全区识别、搜寻策略等离线实验
+│  ├─ car_model/           车体 CAD 和装配资料
+│  ├─ discovery/           香橙派的地址上报与查询
+│  ├─ legacy/              迁移前的 Python 源码
+│  └─ logs/                按日期整理的开发和测试记录
+└─ assets/models/          本地 RKNN / ONNX 权重
 ```
-### 源码
-七个功能包，具体见[源码里的 README](src/README.md)。
 
-### 一些工具
-用来辅助调试用的，
-#### 电脑客户端
-qt框架做的，在这里面可以看到画面，更改一些值，显示代码的执行阶段，其他功能后续再加
+`build/`、`install/` 和 `log/` 是本地构建产物。模型权重和本地配置按机器管理。依赖安装和真机启动见[源码说明](src/README.md)。
 
-Windows 客户端位于 [tools/laptop_server](tools/laptop_server/README.md)。
-当前是验证用原型。正式功能和分发等我审批后再继续。
+香橙派根据物块和安全区识别结果规划动作，经串口交给 STM32 执行。Windows 客户端用于查看预览、阶段和串口信息。连接与调试见[客户端说明](tools/laptop_server/README.md)，电脑端联调见[仿真说明](tools/sim/README.md)。
 
-保底的下位机加单独香橙派就能完成整个任务，电脑能控制是最好的，
+`main` 的正式任务包含安全区转运。独立投放测试和初版转运调参目前在 [`exp/safety`](https://github.com/Kristinblue/gongchuang_2/tree/exp/safety)。
 
-#### 日志
-在 `tools/logs/` 按照日期记录改动等。
-#### 实验
-对比一些方法，得到更高效率
-- 找安全区的方法（未完善）
+客户端仍用于调试验证。正式功能和分发等我审批后再继续。
 
 ## 三、文档说明
 - 开头标注`hyf-docs`表明这是完全由hyf即主要作者写的，说明文档、思考、记录。

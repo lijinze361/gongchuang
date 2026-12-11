@@ -4,15 +4,31 @@ camera_node:
   ros__parameters:
     width: 1280
     height: 720
-    FPS: 60
+    FPS: 50
     FOURCC: MJPG
+    exposure_100us: 0  # 默认自动曝光，填写正数时按 100 微秒为单位固定曝光。
     max_pitch_deg: 80  # 0度水平，向下为正；限位约80.95度，整数指令最大80度。
+    calibration:
+      # 实车标定后填入内参矩阵与畸变系数；fx/fy 为 0 时自动退化为 70° 理想针孔模型。
+      calib_width: 1280
+      calib_height: 720
+      fx: 1228.020912
+      fy: 1231.092939
+      cx: 622.209153
+      cy: 394.240094
+      dist_coeffs: [0.12477208, 0.49799690, 0.01003487, -0.00566120, -1.28426421]
+      forward_m: 0.0543       # 第三排安装，镜头水平时相对驱动轮轴中点的前向偏置（米）（20° 5点拟合校准，原0.1254）
+      right_m: 0.0            # 镜头相对驱动轮轴中点的右向偏置（米）
+      height_m: 0.1683        # 第三排安装，镜头水平时的离地高度（米）
+      pitch_offset_deg: 0.32   # 舵机指令角到真实俯角的零点修正（度）
+      tilt_radius_m: 0.0444   # 镜头水平时，光心在俯仰轴前方的距离（米）。0 表示光心位置固定。
 
 inference_node:
   ros__parameters:
     yolo:
-      model_path: ""
-      conf_threshold: 0.6
+      model_path: "assets/models/train5.rknn"  # 实车 YOLO。相对路径以仓库根目录为准，留空时预览只显示画面。
+      sim_model_path: "assets/models/claw_20261125.onnx"  # 电脑仿真 YOLO。留空时仿真预览只显示画面。
+      conf_threshold: 0.5
       iou_threshold: 0.45
 
 perception_node:
@@ -21,15 +37,16 @@ perception_node:
       enabled: true
       horizontal_fov_deg: 70.0
       horizon_margin_px: 16.0
-    supplies_on_left: true
 
 safety_detector_node:
   ros__parameters:
+    min_safety: 2800.0              # 视觉检出的最小凸包面积，单位像素²。0 使用按分辨率计算的基础门槛。
+    match_ratio: 5.0
     hsv:
       # 顺序为 Hmin、Smin、Vmin、Hmax、Smax、Vmax。H 可以跨越零点。
-      purple: [125, 100, 25, 155, 255, 255]
-      red: [155, 70, 35, 2, 255, 255]
-      blue: [98, 22, 35, 145, 150, 255]
+      purple: [125, 65, 25, 145, 255, 255]
+      red: [155, 70, 35, 10, 255, 255]       # 红方推入时统计地面红色占比。
+      blue: [50, 10, 35, 145, 100, 255]     # 蓝方推入时统计地面蓝色占比。
 
 desktop_server_node:
   ros__parameters:
@@ -48,44 +65,118 @@ task_node:
     point:
       # GoTo 算像素误差时用的参考点，坐标以相机原图为准。
       x0: 640.0
-      y0: 550.0
+      y0: 630.0
     distribute:
-      # 临时动作：0-3秒前进，3-8秒边前进边旋转；由同一计时器逐帧判断。
-      # 当前动作：先直推5秒，再前进转圈7秒；后段误差-125，电脑约0.20m/s与0.90rad/s，扩大推转半径。
+      # 前进到物块堆附近，随后用航向、定距反馈执行开局打散。
       angle: 0
-      move_ms: 5000
-      scatter_ms: 7000
-      base_forward: -100
-      scatter_forward: -125
-      base_turn: 281
+      approach_cm: 80  # 开局定距前进到物块堆附近的距离（厘米）
     trans:
-      # 候选参数：实际速度由STM32的PID决定，以下是像素误差限幅。
+      # 候选参数：实际速度由STM32的PID决定。
       search_camera_1: 30
       search_camera_2: 20
       first: true
       confirm_frames: 3
-      align_px: 20
+      dx_thres: 65
+      dy_thres: 75
       camera_settle_ms: 400
-      search_score_min: 10
       lost_move: 200
       lost_move_ms: 1000
       track_gate_px: 150
-      turn_only_px: 80
-      turn_limit_px: 100
-      move_limit_px: 180
-      distance_reward: 0.002
-      score:
-        green: 5.0
-        black: 5.0
-        orange: 2.0
-        count_reward: 4.0
-        our_safe: 6.0
+      lost_frames: 8
+      corridor_half_m: 0.025
+      search_stop_ms: 650
+    grab:
+      # 按抓取阶段顺序排列：forward → close → retreat → verify → scatter → retreat_search → 通用超时。
+      # 1. forward：追踪到位后开爪定距前进
+      forward_cm: 15
+      # 2. close：前进到位后合爪稳住（scatter 开爪前也复用此等待）
+      close_settle_ms: 350
+      # 3. retreat：合爪后拉退离开物块堆
+      retreat_cm: 5
+      # 4. verify：低头复查爪口是否仅抓到一块正确目标
+      verify_deg: 72
+      verify_min_y: 200              # 72° 视角下爪尖纵坐标像素，底边大于此值才算在爪内
+      verify_x_offset: 50             # 复查爪口相对 point.x0 的偏移（原图像素，正值右移）
+      verify_half_top_ratio: 0.11     # 上沿半宽占原图宽度的比例
+      verify_half_bottom_ratio: 0.24  # 下段半宽占原图宽度的比例
+      verify_settle_ms: 850
+      verify_timeout_ms: 1600
+      confirm_frames: 5
+      # 5. scatter：复查异常（未抓到/多块/错块）时打散重抓
+      scatter_attempts: 3
+      scatter_pre_back_cm: 5         # 正常打散前先后退距离（厘米）
+      scatter_push_cm: 40            # 正常打散闭爪直推距离（厘米）
+      scatter_back_cm: 15            # 打散后退距离（厘米）
+      scatter_sweep_deg: 28          # 安全区前闭爪侧拨角度（度）
+      # 6. retreat_search：连续打散用完或放弃抓取时，开爪后退回 search
+      retreat_search_cm: 12
+      # 7. 通用超时
+      drive_timeout_ms: 5000         # 定距直行到位回包上限
+      timeout_ms: 25000              # 单次抓取总超时
+    delivery:
+      # 距离统一用厘米，角度用度，等待时间用毫秒。
+      enabled: false                # 实车标定安全区投放后可设为 true；仿真在 safety_detector 开启时自动启用。
 
-approach_test_node:
+      # 1. 水平搜寻与贴边调整
+      red_angle_range: [100, 260]    # 红方本方角度区间（理论 90~270 两边各缩 10°），单位度。
+      blue_angle_range: [280, 80]    # 蓝方本方角度区间（理论 270~90 跨 360° 两边各缩 10°），单位度。
+      adjust_center_angle: 45        # adjust 发现角度不在本方区间时，往对方方向转动的角度，单位度。
+      adjust_center_dis: 30          # 往对方方向转完后，向场地中央直行的距离，单位厘米。
+      seek_camera_deg: 0             # 搜寻、调整视野与对准时的俯角。
+      camera_deg: 20                 # 靠近安全区达标后低头解算的俯角（seek_camera_deg 为 -1 时也用作搜寻角）。
+      wait_stable_ms: 500  # 相机换角度、停车和开爪后的统一稳定等待时间，单位毫秒。
+      seek_turn_cmd: 650             # 串口 02 连续转向指令，无角度单位。
+      safety_turn_cmd: 200           # 贴边调整视野时的连续转向指令值。
+      seek_confirm_frames: 2         # 连续看到安全区候选的帧数，达到后停车进入视野调整。
+      adjust_edge_ratio: 0.035       # 安全区进入画面左右各 3.5% 就算贴边。
+      adjust_clip_frames: 2         # 停稳后连续几帧贴边，立即返回视野调整。
+      adjust_back_width_ratio: 0.85 # 贴边且横向占画面达到此比例时后退。
+      adjust_turn_reversals: 2      # 同一轮调整累计换向几次后改为后退，停车复看期间保留计数。
+      adjust_back: 10             # 转完仍贴边时短退一次，填正数。
+      adjust_view_timeout_ms: 4500   # 停车等待轮廓或可用解算的上限，单位毫秒。
+
+      # 2. 安全区面积、地面解算与对准
+      min_safety: 28000             # 1280×720 原图的安全区凸包面积门槛，单位像素²。0 关闭。
+      safety_advance_cmd: 600       # 面积不足时持续直行的 move_straight 指令值。
+      safety_advance_margin: 2000   # 持续靠近时须比 min_safety 多出的面积余量，单位像素²。
+      match_ratio: 5.0              # 四边形两组对边像素长度大边比小边的上限，不超过则直接解算。
+      zone_long_edge: 66          # 安全区长边的真实长度
+      pitch_correction_limit_deg: 0.0  # 默认直接使用舵机俯角。正数才启用长边校正，单位度。
+      pitch_correction_max_camera_deg: 25.0  # 绝对指令俯角不超过这个角度才尝试长边校正。
+      pose_confirm_frames: 3  # 生成对准规划前用于稳定性检查的有效帧数。
+      pose_heading_spread_deg: 6.0  # 确认帧之间航向最大值与最小值允许相差的角度。
+      pose_gap_spread: 8  # 确认帧之间垂直距离的最大允许波动，单位厘米。
+      pose_lateral_spread: 8  # 确认帧之间横向偏差的最大允许波动，单位厘米。
+      slot_offset: 15             # 从安全区中心到一个半区中心的横向距离。 以厘米填写。
+      align_standoff: 60          # 计划对准停车点距安全区前边的垂直距离。 以厘米填写。
+      align_heading_tol_deg: 4.0  # 可视为已经对准的朝向误差上限，单位度。
+      align_lateral_tol: 4  # 可视为已经对准的半区横向误差上限，单位厘米。
+      align_gap_range: [25, 115]  # 允许直接判为已对准的车到安全区前沿垂直距离，单位厘米。
+      align_min_travel: 5  # 到规划停车点的距离小于此值时，只转正车头，单位厘米。
+      align_attempts: 2  # 最多执行对准的次数，用完后不再复核直接前进投放。
+      angle_calib_enabled: true      # 正式任务在视觉对准后是否校准绝对航向。
+      preview_hold_ms: 1500          # 单项测试展示规划到放行动作之间的时间。
+      preview_frame_timeout_ms: 1000      # 单项测试等待和规划时间戳相同的预览帧的上限，单位毫秒。
+
+      # 3. 爪前检查与清障
+      clear_enabled: true  # 开启开爪前的爪前检查和清障。
+      check_remain: 5             # 距计划开爪点还剩多少厘米时检查爪前。
+      check_camera_deg: 43  # 检查爪前时的相机俯角，单位度。
+      clear_precheck_min_drive: 3  # 到检查点的直行距离小于此值时，原地低头检查，单位厘米。
+      clear_sweep_deg: 80  # 闭爪侧拨动作的转角幅度，单位度。
+      clear_max_attempts: 2  # 允许侧拨的最多次数，单项测试用尽后仍有障碍就停车。
+      clear_confirm_frames: 2  # 连续看不到走廊障碍的帧数，达到后继续投放。
+      clear_obstacle_frames: 2  # 连续看到走廊障碍的帧数，达到后才处理。
+      clear_center_tol_deg: 2  # 侧拨回正时，航向误差小于此角度就略过补转。
+
+      # 4. 开爪、前推与退出
+      push_deg: 72  # 前推时的相机俯角，单位度。低头稳定后才用底部画面判断本方颜色。
+      push_value: 450  # 开爪后的 move_straight 指令值，正数向前。
+      push_ratio: 0.3  # 底部三分之一画面中，本方颜色占比超过此值才停止前推并退车。
+      retreat: 38                  # 填正数，代码负责向后。
+      leave_turn_deg: 180                # 投放后退车结束时的相对转角，单位度，右正左负。
+
+
+track_test_node:
   ros__parameters:
     color: orange
-    point:
-      x0: 640.0
-      y0: 550.0
-    turn_limit_px: 100
-    move_limit_px: 180

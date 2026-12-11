@@ -12,7 +12,7 @@
 #include "control.h"   /* Control_SetKpX / Control_SetKpY */
 #include "motor.h"     /* Motor_TestDuty / Motor_GetTestDuty */
 
-#define COMM_RX_BUF_SIZE    64      /* DMA 单次接收缓冲 */
+#define COMM_RX_BUF_SIZE    128     /* DMA 单次接收缓冲（115200 下约 11ms 余量）*/
 #define COMM_PARSE_SIZE     192     /* 每路解析缓冲（可放 32 帧）*/
 #define COMM_FRAME_LEN      6
 #define COMM_ASC_RING       128     /* USART3 ASCII 原始字节环形缓冲 */
@@ -99,23 +99,31 @@ static volatile uint8_t  s_start_wait_pc;   /* 1 = 等 PC 发第一帧后再发 
  * ============================================================ */
 static void tx_put(TxRing *t, const uint8_t *d, uint16_t n)
 {
-    uint16_t i;
-    uint16_t h = t->head;
+    uint16_t head = t->head;
+    uint16_t tail = t->tail;
+    uint16_t free_cnt;
+    uint16_t first;
 
-    for (i = 0u; i < n; i++)
+    /* 环形缓冲固定留一个空位区分“空/满”*/
+    free_cnt = (head >= tail) ? (uint16_t)(t->size - 1u - (uint16_t)(head - tail))
+                              : (uint16_t)(tail - head - 1u);
+
+    if (n > free_cnt)
     {
-        uint16_t nxt = (uint16_t)((h + 1u) % t->size);
-
-        if (nxt == t->tail)
-        {
-            t->drop += (uint32_t)(n - i);
-            break;
-        }
-        t->buf[h] = d[i];
-        h = nxt;
+        t->drop += n;              /* 放不下就整条丢弃：流里绝不出现半个帧 */
+        return;
     }
 
-    t->head = h;
+    first = (uint16_t)(t->size - head);
+    if (first > n) { first = n; }
+
+    memcpy(&t->buf[head], d, first);
+    if (n > first)
+    {
+        memcpy(t->buf, &d[first], (size_t)(n - first));
+    }
+
+    t->head = (uint16_t)((head + n) % t->size);
 }
 
 static void tx_kick(TxRing *t)
@@ -194,7 +202,13 @@ void Comm_TxError(UART_HandleTypeDef *hu)
     TxRing *t = tx_ring_of(hu);
 
     s_uart_err++;
-    if (t != 0) { t->resync = 1u; }
+
+    /* 只有“发送中”出错才需要复位发送指针；
+       接收侧的溢出/噪声错误不能把排队的发送数据丢掉 */
+    if ((t != 0) && (hu->gState == HAL_UART_STATE_BUSY_TX))
+    {
+        t->resync = 1u;
+    }
 }
 
 /* 主循环调用：处理 resync + 推动发送 */
@@ -203,14 +217,30 @@ void Comm_Flush(void)
     if (s_tx2.resync != 0u)
     {
         (void)HAL_UART_AbortTransmit(&huart2);
-        s_tx2.head = 0u; s_tx2.tail = 0u; s_tx2.inflight = 0u;
-        s_tx2.busy = 0u; s_tx2.resync = 0u;
+        {
+            uint32_t pm = __get_PRIMASK();
+            __disable_irq();          /* 先清 busy，再清指针，防陈旧完成中断把 tail 推错 */
+            s_tx2.busy = 0u;
+            s_tx2.inflight = 0u;
+            s_tx2.head = 0u;
+            s_tx2.tail = 0u;
+            s_tx2.resync = 0u;
+            __set_PRIMASK(pm);
+        }
     }
     if (s_tx3.resync != 0u)
     {
         (void)HAL_UART_AbortTransmit(&huart3);
-        s_tx3.head = 0u; s_tx3.tail = 0u; s_tx3.inflight = 0u;
-        s_tx3.busy = 0u; s_tx3.resync = 0u;
+        {
+            uint32_t pm = __get_PRIMASK();
+            __disable_irq();
+            s_tx3.busy = 0u;
+            s_tx3.inflight = 0u;
+            s_tx3.head = 0u;
+            s_tx3.tail = 0u;
+            s_tx3.resync = 0u;
+            __set_PRIMASK(pm);
+        }
     }
 
     tx_kick(&s_tx2);
@@ -337,9 +367,6 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
     s_rx_count++;
 }
 
-/* ============================================================
- * 字节流解析：滑窗找 AA 55，失败只前移 1 字节
- * ============================================================ */
 /* ============================================================
  * 字节流解析：滑窗找 AA 55，失败只前移 1 字节
  *   每路串口各用一份 ParseCtx，互不干扰
@@ -732,7 +759,13 @@ static void comm_rx_rearm(UART_HandleTypeDef *huart, uint8_t *buf, uint16_t len)
     if (huart->RxState == HAL_UART_STATE_BUSY_RX) { return; }   /* 正常接收中，不动它 */
 
     __HAL_UART_CLEAR_OREFLAG(huart);                            /* 清溢出标志 */
-    (void)HAL_UARTEx_ReceiveToIdle_DMA(huart, buf, len);
+
+    if (HAL_UARTEx_ReceiveToIdle_DMA(huart, buf, len) != HAL_OK)
+    {
+        /* DMA stream 可能还没释放：先 abort 再重挂一次 */
+        (void)HAL_UART_AbortReceive(huart);
+        (void)HAL_UARTEx_ReceiveToIdle_DMA(huart, buf, len);
+    }
 }
 
 void Comm_RxWatchdog(void)
@@ -755,22 +788,41 @@ void Comm_SendTask(void)
         comm_ascii_line(tmp, n);
     }
 
-    /* 2) 待发的上行帧 */
-    if (s_sdone_pending)
+    /* 2) 待发的上行帧（标志由 TIM2 中断置位，读-清必须在临界区里）*/
     {
-        s_sdone_pending = 0u;
-        comm_send_frame(FB_STRAIGHT_DONE, 0);
-    }
+        uint32_t pm    = __get_PRIMASK();
+        uint8_t  do_sd = 0u;
+        uint8_t  do_st = 0u;
+        uint8_t  sv    = 0u;
 
-    if ((s_start_pending != 0u) && (s_start_wait_pc == 0u))
-    {
-        s_start_pending = 0u;
-        comm_send_frame(FB_START, (int16_t)s_start_val);
+        __disable_irq();
+        if (s_sdone_pending != 0u)
+        {
+            s_sdone_pending = 0u;
+            do_sd = 1u;
+        }
+        if ((s_start_pending != 0u) && (s_start_wait_pc == 0u))
+        {
+            s_start_pending = 0u;
+            sv    = s_start_val;
+            do_st = 1u;
+        }
+        __set_PRIMASK(pm);
+
+        if (do_sd != 0u) { comm_send_frame(FB_STRAIGHT_DONE, 0); }
+        if (do_st != 0u) { comm_send_frame(FB_START, (int16_t)sv); }
     }
 
     /* 3) 推动 DMA 发送（不在任何地方阻塞等发完）*/
     Comm_Flush();
 }
+/* 失联保护时丢掉旧的视觉误差：不然通信刚恢复的那一拍会拿旧值驱动一次 */
+void Comm_ResetVision(void)
+{
+    s_x_px = 0;
+    s_y_px = 0;
+}
+
 int16_t  Comm_GetXpx(void)        { return s_x_px; }
 int16_t  Comm_GetYpx(void)        { return s_y_px; }
 uint8_t  Comm_GetGrab(void)       { return s_grab; }

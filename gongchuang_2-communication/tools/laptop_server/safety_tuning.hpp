@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QJsonObject>
 #include <QPointer>
+#include <QProcess>
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
@@ -11,7 +12,9 @@
 #include "vision_pkg/safety_detector.hpp"
 
 class QLabel;
-class QLineEdit;
+class QComboBox;
+class QGridLayout;
+class QGroupBox;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QPushButton;
@@ -21,40 +24,61 @@ class SafetyHistogram;
 
 class SafetyTuning : public QWidget {
 public:
-  enum class Source { Pi, Folder, Webcam };
+  enum class Source { Pi, Folder, Sim };
 
   explicit SafetyTuning(QNetworkAccessManager &http);
+  ~SafetyTuning() override;
   void setSource(Source source);
-  void setServer(const QUrl &server);
+  void setServer(const QUrl &server, bool delivery_preview = false);
+  void setSafetyEnabled(bool enabled);
+  void setGroundTeam(const QString &team);
   QWidget *controlsPage() const { return controls_page_; }
 
 private:
   void openFolder();
   void loadFolder(const QString &path);
   void browse(int step);
-  void connectWebcam();
+  void startSim();
+  void resetSim();
+  void runSimTask(const QString &action);
+  void openOverview();
+  void showSimConfig();
+  void startMjpeg(const QUrl &url);
+  void stopMjpeg();
   void updateFrameSource();
   void fetchFrame();
+  void updateDeliveryPlan(bool active);
   void acceptFrame(QImage image, const QJsonObject &overlays = {});
   void syncHsv(bool save);
   void showFrame();
-  vision_pkg::SafetyHsv hsv() const;
+  vision_pkg::HsvRange hsv(std::size_t color) const;
 
   QNetworkAccessManager &http_;
   Source source_{Source::Pi};
   QUrl server_;
-  QPointer<QNetworkReply> frame_reply_, hsv_reply_, webcam_reply_;
+  QUrl sim_url_{"http://127.0.0.1:8090/"};
+  QUrl sim_ros_server_{"http://127.0.0.1:18082/"};
+  QPointer<QNetworkReply> frame_reply_, hsv_reply_, mjpeg_reply_, plan_reply_;
   QTimer poll_, redraw_;
-  QImage image_;
+  QImage image_, delivery_plan_;
   QByteArray frame_tag_;
-  QByteArray webcam_buffer_, webcam_frame_;
+  QByteArray mjpeg_buffer_, mjpeg_frame_;
+  QProcess sim_;
+  QProcess sim_task_;
+  bool sim_resetting_ = false;
+  QString sim_error_;
+  QString ground_team_;
   QJsonObject overlays_;
   QRect selection_;
   QStringList files_;
   int file_index_{0};
+  bool safety_enabled_{false}, legacy_video_{false}, delivery_preview_{false};
   vision_pkg::SafetyDetector detector_;
+  QGridLayout *grid_{};
+  std::array<QGroupBox *, 4> groups_{};
   std::array<SafetyFrame *, 4> views_{};
   std::array<std::array<QSpinBox *, 6>, 3> inputs_{};
+  QComboBox *hsv_color_;
   SafetyHistogram *histogram_;
   QWidget *controls_page_;
   QLabel *status_;
@@ -63,8 +87,11 @@ private:
   QPushButton *previous_;
   QPushButton *next_;
   QPushButton *folder_;
-  QLineEdit *webcam_address_;
-  QPushButton *webcam_connect_;
+  QPushButton *sim_start_;
+  QPushButton *sim_task_start_;
+  QPushButton *sim_task_reset_;
+  QPushButton *sim_overview_;
+  QPushButton *sim_config_;
   QPushButton *read_;
   QPushButton *apply_;
 };

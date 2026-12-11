@@ -136,7 +136,12 @@ void GYRO_RxWatchdog(void)
     if (huart6.RxState == HAL_UART_STATE_BUSY_RX) { return; }
 
     __HAL_UART_CLEAR_OREFLAG(&huart6);
-    (void)HAL_UARTEx_ReceiveToIdle_DMA(&huart6, s_rx_buf, (uint16_t)sizeof(s_rx_buf));
+
+    if (HAL_UARTEx_ReceiveToIdle_DMA(&huart6, s_rx_buf, (uint16_t)sizeof(s_rx_buf)) != HAL_OK)
+    {
+        (void)HAL_UART_AbortReceive(&huart6);
+        (void)HAL_UARTEx_ReceiveToIdle_DMA(&huart6, s_rx_buf, (uint16_t)sizeof(s_rx_buf));
+    }
 }
 
 void GYRO_Get(GYRO_Data *out)

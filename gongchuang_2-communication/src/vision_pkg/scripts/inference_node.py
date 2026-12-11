@@ -22,7 +22,7 @@ class InferenceNode(Node):
         self.add_on_set_parameters_callback(self.validate_settings)
         if path.lower().endswith('.rknn'):
             self.detector = YOLOv8(path)
-            self.labels = ['orange', 'blue', 'green', 'black', 'bsafe', 'rsafe']
+            self.labels = ['orange', 'blue', 'green', 'black', 'bsafe', 'rsafe', 'corner']
         elif path.lower().endswith('.onnx'):
             self.detector = YOLOv8Onnx(path)
             self.labels = self.detector.labels
@@ -56,9 +56,11 @@ class InferenceNode(Node):
         iou = self.get_parameter('yolo.iou_threshold').value
         boxes, classes, scores = self.detector.predict(frame, conf=confidence, iou=iou)
         # 原图和检测共用 camera_node 给的 header，感知节点据此配成一对。
-        result = Objects(header=message.header, width=message.width, height=message.height)
+        result = Objects(header=message.header)
         for box, index, score in zip(boxes, classes, scores):
             if not 0 <= index < len(self.labels):
+                continue
+            if self.labels[index] not in ('orange', 'blue', 'green', 'black', 'corner'):
                 continue
             x1, y1, x2, y2 = map(float, box)
             result.items.append(Object(name=self.labels[index], score=float(score), x1=x1, y1=y1,

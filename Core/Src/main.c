@@ -122,6 +122,16 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 /* UART 空闲/DMA 完成回调：按串口分发给各模块 */
 void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
+  /* DMA 半传输事件必须忽略：
+     这个回调在 HT 时也会被调用（Size = 缓冲一半），而 HAL 在 HT 时并不停止 DMA，
+     重挂会返回 BUSY；等到随后的 IDLE/TC，HAL 报的是“从缓冲区开头算起的总长度”，
+     如果 HT 时已经处理过，前半段就会被【重复解析】一次（一次性命令会被执行两遍）。
+     忽略 HT 不会丢数据：后面的 IDLE/TC 会一次性报完整长度。*/
+  if (HAL_UARTEx_GetRxEventType(huart) == HAL_UART_RXEVENT_HT)
+  {
+    return;
+  }
+
   if (huart->Instance == USART6)
   {
     GYRO_RxCallback(Size);      /* 陀螺仪 JY61P */
@@ -215,8 +225,6 @@ int main(void)
   MX_TIM9_Init();
   MX_USART3_UART_Init();
   /* USER CODE BEGIN 2 */
-  HAL_TIM_Base_Start_IT(&htim2);   /* 20 ms 控制节拍 */
-
   Motor_Init();                    /* TIM1 四路 PWM，电机初始为停止 */
   Encoder_Init();                  /* TIM3/TIM4 编码器 */
   GYRO_Init();                     /* USART6 陀螺仪（DMA + IDLE）*/
@@ -227,6 +235,20 @@ int main(void)
   HAL_TIM_PWM_Start(&htim9, TIM_CHANNEL_2);
 
   Control_Init();                  /* 状态机复位 + 舵机归位 */
+
+  /* PA0 是按键输入、板上没有外部下拉：改用内部下拉，
+     否则引脚悬空可能被读成高 -> 上电约 40ms 就误发一次“启动”通知。
+     （如果按键是“按下接地”的接法，这里要改成 GPIO_PULLUP 并把读电平反过来）*/
+  {
+    GPIO_InitTypeDef key = {0};
+
+    key.Pin  = GPIO_PIN_0;
+    key.Mode = GPIO_MODE_INPUT;
+    key.Pull = GPIO_PULLDOWN;
+    HAL_GPIO_Init(GPIOA, &key);
+  }
+
+  HAL_TIM_Base_Start_IT(&htim2);   /* 20 ms 控制节拍：放在所有初始化之后 */
   /* USER CODE END 2 */
 
   /* Infinite loop */

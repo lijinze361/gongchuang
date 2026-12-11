@@ -64,6 +64,47 @@ def nms_boxes(boxes, scores, iou):
     return np.asarray(keep, dtype=np.int64)
 
 
+def multiclass_nms(boxes, classes, scores, iou):
+    """按类别分别执行 NMS，并按置信度从高到低排序。
+
+    Args:
+        boxes: (N, 4) 边界框数组。
+        classes: (N,) 类别索引数组。
+        scores: (N,) 置信度数组。
+        iou: NMS 阈值。
+
+    Returns:
+        tuple: 筛选排序后的 (boxes, classes, scores)。
+    """
+    keep = []
+    for class_id in np.unique(classes):
+        indices = np.flatnonzero(classes == class_id)
+        keep.extend(indices[nms_boxes(boxes[indices], scores[indices], iou)])
+    keep = np.asarray(keep, dtype=np.int64)
+    keep = keep[np.argsort(scores[keep])[::-1]]
+    return boxes[keep], classes[keep], scores[keep].astype(np.float32)
+
+
+def scale_boxes(boxes, image_shape, ratio, padding):
+    """减去 letterbox 补边并按缩放比还原到原图坐标，裁剪到图像边界内。
+
+    Args:
+        boxes: 模型输入坐标系下的 (N, 4) 框数组。
+        image_shape: 原图 shape (高, 宽, ...)。
+        ratio: letterbox 缩放比例。
+        padding: (左侧补边, 上侧补边)。
+
+    Returns:
+        原图坐标系下的 float32 (N, 4) 框数组。
+    """
+    restored = boxes.astype(np.float32, copy=True)
+    restored -= np.asarray([padding[0], padding[1], padding[0], padding[1]], dtype=np.float32)
+    restored /= ratio
+    restored[:, [0, 2]] = np.clip(restored[:, [0, 2]], 0, image_shape[1] - 1)
+    restored[:, [1, 3]] = np.clip(restored[:, [1, 3]], 0, image_shape[0] - 1)
+    return restored
+
+
 def dfl(position):
     """把四条边的距离分布，通过归一化指数和期望转换为实际距离。"""
     batch, channels, height, width = position.shape
@@ -74,11 +115,15 @@ def dfl(position):
     return (probabilities * np.arange(bins, dtype=np.float32)[None, None, :, None, None]).sum(axis=2)
 
 
-def box_process(position, input_size):
-    """将一个尺度的框分布解码成模型输入坐标下的四个边界。"""
+def box_process(position, input_size, indices=None):
+    """解码一个尺度上的全部框，或只解码指定的网格位置。"""
     grid_h, grid_w = position.shape[2:]
-    grid_x, grid_y = np.meshgrid(np.arange(grid_w), np.arange(grid_h))
-    grid = np.stack((grid_x, grid_y))[None, ...]
+    if indices is None:
+        indices = np.arange(grid_h * grid_w)
+    else:
+        position = position.reshape(1, position.shape[1], 1, -1)[..., indices]
+    grid_y, grid_x = np.divmod(indices, grid_w)
+    grid = np.stack((grid_x, grid_y)).reshape(1, 2, *position.shape[2:])
     stride = np.asarray([input_size[0] / grid_w, input_size[1] / grid_h]).reshape(1, 2, 1, 1)
     distances = dfl(position)
     top_left = (grid + 0.5 - distances[:, :2]) * stride
@@ -106,7 +151,7 @@ def post_process(outputs, input_size=(640, 640), conf=0.25, iou=0.45):
         raise ValueError("[YOLOv8] 需要瑞芯微三分支模型的 6 或 9 个输出")
     if not 0 <= conf <= 1 or not 0 <= iou <= 1:
         raise ValueError("[YOLOv8] 阈值必须在 0~1 之间")
-    boxes, class_probs = [], []
+    boxes, classes_by_scale, scores_by_scale = [], [], []
     branch_size = len(outputs) // 3
     for start in range(0, len(outputs), branch_size):
         position = np.asarray(outputs[start])
@@ -116,19 +161,18 @@ def post_process(outputs, input_size=(640, 640), conf=0.25, iou=0.45):
         if classes.ndim != 4 or classes.shape[0] != 1 or classes.shape[1] == 0 or classes.shape[2:] != position.shape[2:]:
             raise ValueError("[YOLOv8] 类别输出的网格尺寸必须与框分布一致")
         # 第三个输出是类别分数总和，官方 Python 示例不使用它。
-        decoded = box_process(position, input_size)
+        class_probs = classes.transpose(0, 2, 3, 1).reshape(-1, classes.shape[1])
+        indices = np.arange(len(class_probs))
+        indices, class_ids, scores = filter_boxes(indices, np.ones(len(indices)), class_probs, conf)
+        # 类别分数和边框解码无关，先去掉低分位置，再计算剩余框的四条边。
+        decoded = box_process(position, input_size, indices)
         boxes.append(decoded.transpose(0, 2, 3, 1).reshape(-1, 4))
-        class_probs.append(classes.transpose(0, 2, 3, 1).reshape(-1, classes.shape[1]))
+        classes_by_scale.append(class_ids)
+        scores_by_scale.append(scores)
     boxes = np.concatenate(boxes).astype(np.float32)
-    class_probs = np.concatenate(class_probs)
-    boxes, classes, scores = filter_boxes(boxes, np.ones(len(boxes)), class_probs, conf)
-    keep = []
-    for class_id in np.unique(classes):
-        indices = np.flatnonzero(classes == class_id)
-        keep.extend(indices[nms_boxes(boxes[indices], scores[indices], iou)])
-    keep = np.asarray(keep, dtype=np.int64)
-    keep = keep[np.argsort(scores[keep])[::-1]]
-    return boxes[keep], classes[keep], scores[keep].astype(np.float32)
+    classes = np.concatenate(classes_by_scale)
+    scores = np.concatenate(scores_by_scale)
+    return multiclass_nms(boxes, classes, scores, iou)
 
 
 class YOLOv8:
@@ -191,11 +235,7 @@ class YOLOv8:
         boxes, classes, scores = post_process(outputs, self.input_size, conf, iou)
 
         # 减去补边、除以缩放比例，把所有框一起还原到传入图像的坐标。
-        boxes -= np.asarray([padding[0], padding[1], padding[0], padding[1]])
-        boxes /= ratio
-        boxes[:, [0, 2]] = np.clip(boxes[:, [0, 2]], 0, image.shape[1] - 1)
-        boxes[:, [1, 3]] = np.clip(boxes[:, [1, 3]], 0, image.shape[0] - 1)
-        return boxes, classes, scores
+        return scale_boxes(boxes, image.shape, ratio, padding), classes, scores
 
     def close(self):
         """释放 RKNNLite 资源，可重复调用。"""

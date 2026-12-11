@@ -59,6 +59,9 @@ uint32_t Comm_GetLastRxMs(void);    /* 最后一个有效帧的时间戳 */
 uint32_t Comm_GetRxCount(void);     /* 累计收到的有效帧数（调试用）*/
 uint8_t  Comm_GetLastCmd(void);      /* 最近收到的命令字（调试用）*/
 
+/* 失联保护用：丢掉旧的视觉误差，避免恢复瞬间用旧值驱动一下 */
+void     Comm_ResetVision(void);
+
 /* 调试用：从 FIFO 里取一条收到的命令，返回 false 表示队列空 */
 bool     Comm_GetLog(uint8_t *cmd, int16_t *val);
 /* 调试口（USART3）输出：非阻塞，直接进发送环形缓冲 */

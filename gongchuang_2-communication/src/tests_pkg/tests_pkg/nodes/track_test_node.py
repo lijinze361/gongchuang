@@ -1,0 +1,91 @@
+"""对应原工程单项靠近测试，每帧选择指定颜色中最近的目标。"""
+import math
+
+from rcl_interfaces.msg import IntegerRange, ParameterDescriptor
+from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.time import Time
+
+from action_pkg.grab.go_to import track_dead_zone
+from robot_interfaces.msg import TrackError, Command, Objects, State
+
+from ..utils.runner import run_node
+
+
+class TrackTest(Node):
+    """单独测目标靠近。每帧选一个目标，计算水平和前后像素误差。"""
+    def __init__(self):
+        super().__init__('track_test_node')
+        self.color = self.declare_parameter('color', 'orange').value
+        self.x = self.declare_parameter('point.x0', 640.).value
+        self.y = self.declare_parameter('point.y0', 630.).value
+        tolerance_range = IntegerRange(from_value=1, to_value=32767, step=1)
+        for name in ('dx_thres', 'dy_thres'):
+            self.declare_parameter(name, 20, ParameterDescriptor(integer_range=[tolerance_range]))
+        self.camera_deg = self.declare_parameter('camera_deg', 30).value
+        self.camera_settle_ns = self.declare_parameter('camera_settle_ms', 400).value * 1_000_000
+        if not all(map(math.isfinite, (self.x, self.y))):
+            raise ValueError('无效参考点')
+        if not 0 <= self.camera_deg <= 80 or self.camera_settle_ns < 0:
+            raise ValueError('无效摄像头俯角或稳定时间')
+        self.serial_open = False
+        self.last_stamp = 0
+        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.target = self.create_publisher(Objects, 'track_test/target', qos)
+        self.measurements = self.create_publisher(TrackError, 'track_test/error', 10)
+        # callback：收到感知结果就算误差。
+        self.create_subscription(Objects, 'vision/objects', self.on_frame, qos)
+        self.use_uart = self.declare_parameter('use_uart', False).value
+        if self.use_uart:
+            self.robot = State()
+            self.camera_sent_at = None
+            self.camera_ready_after = None
+            self.commands = self.create_publisher(Command, 'robot/command', 10)
+            self.create_subscription(State, 'robot/state', self.robot_state,
+                                     QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            self.create_timer(.2, self.initialize_camera)
+
+    def on_frame(self, frame):
+        stamp = Time.from_msg(frame.header.stamp).nanoseconds
+        if stamp <= self.last_stamp or not 0 <= self.get_clock().now().nanoseconds - stamp <= 500_000_000:
+            return
+        if self.use_uart and (not self.serial_open or self.camera_ready_after is None or stamp < self.camera_ready_after):
+            return
+        self.last_stamp = stamp
+        self.color = self.get_parameter('color').value
+        # 只选当前帧实际看到的指定颜色。用框的底边中点和参考点 (x, y) 算距离。
+        candidates = (obj for obj in frame.items if obj.observed and obj.name == self.color and
+                      all(map(math.isfinite, (obj.x1,obj.x2,obj.y2))))
+        target = min(candidates, key=lambda obj:math.hypot((obj.x1+obj.x2)*.5-self.x, obj.y2-self.y),
+                     default=None)
+        dx_thres = self.get_parameter('dx_thres').value
+        dy_thres = self.get_parameter('dy_thres').value
+        measurement = TrackError(header=frame.header, target_visible=target is not None, dx_thres=dx_thres, dy_thres=dy_thres)
+        if target is not None:
+            measurement.dx_px = (target.x1 + target.x2) * .5 - self.x
+            measurement.dy_px = target.y2 - self.y
+            x_aligned, y_aligned = track_dead_zone(measurement.dx_px, measurement.dy_px, dx_thres, dy_thres)
+            measurement.within_tolerance = x_aligned and y_aligned
+            self.target.publish(Objects(header=frame.header, items=[target]))
+        self.measurements.publish(measurement)
+
+    def robot_state(self, state):
+        self.robot = state
+        self.serial_open = state.open
+        if not self.serial_open:
+            self.camera_sent_at = self.camera_ready_after = None
+
+    def initialize_camera(self):
+        """串口就绪后设置俯角，用串口节点的状态确定新画面的起算时间。"""
+        if not self.serial_open or self.camera_ready_after is not None:
+            return
+        if self.camera_sent_at is not None and self.robot.camera_known and self.robot.camera_deg == self.camera_deg:
+            changed = Time.from_msg(self.robot.camera_changed).nanoseconds
+            self.camera_ready_after = max(changed, self.camera_sent_at) + self.camera_settle_ns
+        elif self.commands.get_subscription_count():
+            self.camera_sent_at = self.get_clock().now().nanoseconds
+            self.commands.publish(Command(command=Command.CAMERA, value=self.camera_deg))
+
+
+def main():
+    run_node(TrackTest)

@@ -2,6 +2,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <linux/v4l2-controls.h>
 #include <vector>
 #include <opencv2/core/utils/logger.hpp>
 #include <stdexcept>
@@ -34,9 +35,11 @@ public:
     const auto device = declare_parameter("device", "auto");
     const auto width = declare_parameter("width", 1280);
     const auto height = declare_parameter("height", 720);
-    const auto fps = declare_parameter("FPS", 60);
+    const auto fps = declare_parameter("FPS", 50);
     const auto FOURCC = declare_parameter<std::string>("FOURCC", "MJPG");
     if (FOURCC.size() != 4) throw std::invalid_argument("[Camera] FOURCC 需要四个字符");
+    const auto exposure_100us = declare_parameter("exposure_100us", 0);
+    if (exposure_100us < 0) throw std::invalid_argument("[Camera] exposure_100us 不能为负数");
     const auto url = declare_parameter("url", "");
     // 图像队列只留 1 帧。下游忙时丢掉旧帧，预览和追踪都能尽快拿到新画面。
     publisher_ = create_publisher<sensor_msgs::msg::Image>("camera/image", rclcpp::SensorDataQoS().keep_last(1));
@@ -51,6 +54,22 @@ public:
             capture.set(cv::CAP_PROP_FRAME_WIDTH, width);
             capture.set(cv::CAP_PROP_FRAME_HEIGHT, height);
             capture.set(cv::CAP_PROP_FPS, fps);
+            // V4L2 模式下使用驱动原始单位，曝光值每单位为 100 微秒。
+            capture.set(cv::CAP_PROP_MODE, 0);
+            if (exposure_100us > 0) {
+              const auto previous_mode = capture.get(cv::CAP_PROP_AUTO_EXPOSURE);
+              if (!capture.set(cv::CAP_PROP_AUTO_EXPOSURE, V4L2_EXPOSURE_MANUAL) ||
+                  !capture.set(cv::CAP_PROP_EXPOSURE, exposure_100us)) {
+                if (previous_mode >= 0) capture.set(cv::CAP_PROP_AUTO_EXPOSURE, previous_mode);
+                RCLCPP_WARN(get_logger(), "[Camera] %s 无法设置固定曝光 %.1f ms",
+                            path.c_str(), exposure_100us / 10.0);
+              }
+            } else if (!capture.set(cv::CAP_PROP_AUTO_EXPOSURE, V4L2_EXPOSURE_APERTURE_PRIORITY) &&
+                       !capture.set(cv::CAP_PROP_AUTO_EXPOSURE, V4L2_EXPOSURE_AUTO)) {
+              RCLCPP_WARN(get_logger(), "[Camera] %s 无法设置自动曝光", path.c_str());
+            }
+            RCLCPP_INFO(get_logger(), "[Camera] %s 请求 %lld FPS，驱动档位 %.1f FPS",
+                        path.c_str(), static_cast<long long>(fps), capture.get(cv::CAP_PROP_FPS));
           } else if (!url.empty()) {
             capture.open(url, cv::CAP_FFMPEG,
               {cv::CAP_PROP_OPEN_TIMEOUT_MSEC, 3000, cv::CAP_PROP_READ_TIMEOUT_MSEC, 3000});

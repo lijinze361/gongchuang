@@ -4,81 +4,196 @@
 
 import time
 
+from .delivery import Delivery
 from .init_dis import InitDisributor
+from .grab.grabber import Grabber
 from .grab.go_to import GoTo
+from .utils.my_timer import MyTimer, _ticks_ms
 
 STOP = 'stop'
+GRAB_CLOSED = 'grab_closed'
+INIT_DIS_TIMEOUT = 'init_dis_timeout'
+MATCH_DONE = 'match_done'
+MATCH_DURATION_MS = 180_000
+DELIVERY_STATES = ('seek', 'adjust', 'align_zone', 'clear_check', 'put_in')
 
 
 class Task:
-    """逐帧调度出发、搜寻与追踪；已删除的抓放流程不恢复。"""
+    """逐帧调度出发、搜寻、追踪和抓取。"""
 
-    def __init__(self, cmd, config):
+    def __init__(self, cmd, config, now_ms=_ticks_ms):
         self.cmd = cmd
-        self.team, self.notes = None, []
+        self.team, self.note = None, ''
         point = config.get('point',{})
-        self.x0, self.y0 = point.get('x0',640.), point.get('y0',550.)
-        # Task 管阶段。InitDisributor 按时间打散，GoTo 按每帧的物块位置搜寻和靠近。
-        self.distributor = InitDisributor(cmd,config.get('distribute',{}))
-        trans = config.get('trans',{})
-        self.go_to = GoTo(self.x0,self.y0,first=trans.get('first',True),config=trans,cmd=cmd)
-        self.state, self.camera_deg = STOP, self.distributor.angle
+        self.x0, self.y0 = point.get('x0',640.), point.get('y0',630.)
+        # Task 管阶段。InitDisributor 按动作反馈打散，GoTo 按每帧的物块位置搜寻和靠近。
+        self.distributor = InitDisributor(cmd, config.get('distribute',{}), now_ms=now_ms)
+        calibration = config.get('calibration')
+        trans = dict(config.get('trans', {}))
+        grab = dict(config.get('grab', {}))
+        if calibration is not None:
+            trans.setdefault('calibration', calibration)
+            grab.setdefault('calibration', calibration)
+        self.go_to = GoTo(self.x0, self.y0, grab.get('width', 1280), grab.get('height', 720), first=trans.get('first',True), config=trans, cmd=cmd)
+        self.grabber = Grabber(cmd, self.x0, grab, now_ms=now_ms)
+        delivery_cfg = dict(config.get('delivery') or {})
+        deliver_enabled = delivery_cfg.get('enabled', bool(config.get('deliver', False)))
+        delivery_cfg.setdefault('width', grab.get('width', 1280))
+        delivery_cfg.setdefault('height', grab.get('height', 720))
+        delivery_cfg.setdefault('x0', self.x0)
+        for key in ('verify_min_y', 'verify_x_offset', 'verify_half_top_ratio', 'verify_half_bottom_ratio'):
+            if key in grab:
+                delivery_cfg.setdefault(key, grab[key])
+        delivery_cfg.setdefault('red_to_blue_deg', config.get('distribute', {}).get('red_to_blue_deg', 0))
+        if calibration is not None:
+            delivery_cfg.setdefault('calibration', calibration)
+        self.delivery = Delivery(cmd, delivery_cfg, now_ms=now_ms) if deliver_enabled else None
+        self.state = STOP
         self.frame_count = 0
+        self.match_timer = MyTimer(now_ms)
 
-    def start(self):
-        """重置任务，等待新帧推进打散。"""
+    @property
+    def camera_deg(self) -> int:
+        """当前阶段期望的相机俯角（度）。"""
+        if self.state in ('search', 'track'):
+            return self.go_to.camera_value
+        if self.state == 'grab':
+            return self.grabber.camera_deg
+        if self.state in DELIVERY_STATES and self.delivery:
+            return self.delivery.camera_deg
+        return self.distributor.angle
+
+    @property
+    def camera_settle_ms(self) -> int:
+        """当前阶段等待相机画面稳定的时长（毫秒）。"""
+        if self.state in ('search', 'track'):
+            return self.go_to.config.get('camera_settle_ms', 400)
+        if self.state in DELIVERY_STATES and self.delivery:
+            return self.delivery.settle_ms
+        return self.grabber.config.get('verify_settle_ms', 700)
+
+    @property
+    def phase(self) -> str:
+        """当前主阶段下的子动作标识，供预览与状态话题展示。"""
+        if self.state == 'distribute':
+            return self.distributor.phase
+        if self.state == 'grab':
+            return self.grabber.phase
+        if self.state in DELIVERY_STATES and self.delivery:
+            return self.delivery.subphase or self.delivery.clear_stage
+        return ''
+
+    def selected_key(self, camera_ready: bool = True):
+        """返回当前追踪或抓取锁定的目标 (name, id)，无锁定时返回 None。"""
+        if self.state == 'track' and self.go_to.rank2_target:
+            return self.go_to.rank2_target['name'], self.go_to.rank2_target['id']
+        if self.state == 'grab' and camera_ready:
+            return self.grabber.target_key
+        return None
+
+    def start(self, initial_state='distribute'):
+        """重置任务，等待新帧推进。"""
         self.frame_count = 0
-        self.camera_deg = self.distributor.angle
-        self._change_state('distribute')
+        self._change_state(initial_state)
+        self.match_timer.restart()
 
     def stop(self):
         """结束当前任务并停车。"""
-        self._change_state(STOP)
+        if self.state != MATCH_DONE:
+            self._change_state(STOP)
+
+    def check_match_time(self):
+        if self.running and self.match_timer.is_timeout(MATCH_DURATION_MS):
+            self._change_state(MATCH_DONE)
+            self._note('比赛计时到 3 分钟，停车')
+            return True
+        return False
+
+    @property
+    def running(self):
+        return self.state not in (STOP, MATCH_DONE, INIT_DIS_TIMEOUT, GRAB_CLOSED, 'delivery_timeout')
 
     def reset(self):
         """停车并清空上位机的本场进度。"""
-        self.stop()
+        self._change_state(STOP)
+        self.match_timer.reset()
         self.distributor.reset()
         self.go_to.reset()
-        self.camera_deg = self.distributor.angle
+        self.go_to.skip_point = None
+        self.go_to.skip_name = None
+        self.go_to.skip_until = float('-inf')
+        self.grabber.reset()
+        if self.delivery:
+            self.delivery.reset()
         self.frame_count = 0
-        self.notes.clear()
+        self.note = ''
 
-    def process_objects(self, objs, now=None):
+    def process_objects(self, objs, now=None, camera_ready=True, safety=None, now_ns=0, safety_zones=None):
         """接收当前帧的感知结果，不在任务内重新做推理。"""
         self._now = time.monotonic() if now is None else now
-        if self.state==STOP:
-            return self.status()
+        if not self.running or self.check_match_time():
+            return
         self.frame_count += 1
-        # 初次打散只按时间执行，不调用物块检测或计数。
-        if self.state=='distribute':
-            if self.distributor.run():
-                self._change_state('search')
-            else:
-                self._note(self.distributor.note)
-            return self.status()
+        if self.state == 'delivery_done':
+            # 一趟的投放动作结束。下一趟可以选绿、黑、橙，直接搜寻。
+            self.go_to.first = False
+            self._change_state('search')
+            return
+        # 初次打散只用下位机反馈，不调用物块检测或计数。
         try:
+            if self.state == 'distribute':
+                done = self.distributor.run(self.team)
+                self._note(self.distributor.note)
+                if done:
+                    self._change_state('search')
+                elif self.distributor.failed:
+                    self._change_state(INIT_DIS_TIMEOUT)
+                return
+            if self.state in DELIVERY_STATES:
+                state = self.delivery.run(safety, now_ns, objs=objs, camera_ready=camera_ready)
+                self._note(self.delivery.note)
+                if state in ('delivery_done', 'delivery_timeout'):
+                    self._change_state(state)
+                else:
+                    self.state = state
+                return
+            if self.state == 'grab':
+                state = self.grabber.run(objs, camera_ready, safety_zones=safety_zones)
+                self._note(self.grabber.note)
+                if state == GRAB_CLOSED and self.delivery:
+                    self._change_state('seek')
+                    self.delivery.start(self.team, self.grabber.target_key[0])
+                elif state != self.state:
+                    self._change_state(state)
+                return
             # GoTo 的返回值表示有没有到位。还在运行时，用 GoTo 自己的状态更新当前阶段。
-            result = self.go_to.run(objs,now=self._now)
-            self.camera_deg = self.go_to.camera_value
-            self.state = STOP if result else self.go_to.state
-            self._note(self.go_to.note)
+            if self.go_to.search_step >= 0 and not camera_ready:
+                return
+            safety_ahead = self.grabber._safety_ahead(safety_zones, .26)
+            result = self.go_to.run(objs, now=self._now, safety_ahead=safety_ahead)
+            if result:
+                self._note(self.go_to.note)
+                self.grabber.start(self.go_to.rank2_target, self.go_to.camera_value)
+                self.state = 'grab'
+                self._note(self.grabber.note)
+            else:
+                self.state = self.go_to.state
+                self._note(self.go_to.note)
         except Exception:
             self.stop()
             raise
-        return self.status()
 
     def _change_state(self, state):
         """总控只切换任务；出发运动不再拆成几个阶段。"""
         self._stop_drive()
         self.state = state
+        if state in (STOP, 'distribute'):
+            self.go_to.first = self.go_to.config.get('first', True)
         if state=='distribute':
             self.distributor.reset()
         elif state=='search':
             self.go_to.reset()
             self.go_to.team = self.team
-        elif state=='track':
-            self.go_to.start_track(self._now)
 
     def _stop_drive(self):
         """只停车，不自动打开或闭合夹爪。"""
@@ -86,16 +201,9 @@ class Task:
 
     def _note(self, text):
         """只打印变化的说明。"""
-        if not self.notes or self.notes[-1]!=text:
-            self.notes.append(text)
-            self.notes[:] = self.notes[-100:]
-            print('[Task] '+text)
-
-    def status(self):
-        """显示已有任务状态，不再伪造被删掉的抓放阶段。"""
-        stage = 'init_dis' if self.state=='distribute' else 'goto' if self.state in ('search','track') else self.state
-        goto_stage = {'search':'S1','track':'S2'}.get(self.state)
-        return {'state':self.state,'stage':stage,'goto_stage':goto_stage,'team':self.team,'frames':self.frame_count,'camera_value':self.camera_deg,'note':self.notes[-1] if self.notes else '', 'rank1':round(self.go_to.rank1_score,2),'rank2':self.go_to.rank2_score}
+        if text != self.note:
+            self.note = text
+            print(f'[{type(self).__name__}] {text}')
 
     def close(self):
         """结束任务时停车。"""

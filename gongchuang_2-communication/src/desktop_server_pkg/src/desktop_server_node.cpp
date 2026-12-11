@@ -14,6 +14,7 @@
 #include <opencv2/opencv.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <robot_interfaces/msg/track_error.hpp>
 #include <robot_interfaces/msg/match_state.hpp>
 #include <robot_interfaces/msg/feedback.hpp>
 #include <robot_interfaces/msg/serial_frame.hpp>
@@ -27,12 +28,23 @@
 using namespace std::chrono_literals;
 using Image = sensor_msgs::msg::Image;
 using Objects = robot_interfaces::msg::Objects;
+using TrackError = robot_interfaces::msg::TrackError;
 using RobotState = robot_interfaces::msg::State;
 using Feedback = robot_interfaces::msg::Feedback;
 using SerialFrame = robot_interfaces::msg::SerialFrame;
 using MatchState = robot_interfaces::msg::MatchState;
 using ReadSettings = rcl_interfaces::srv::GetParameters;
 using WriteSettings = rcl_interfaces::srv::SetParametersAtomically;
+
+// 节点说明是中文，理论上不含引号，但拼 JSON 前仍按规矩转义。
+static std::string json_escape(const std::string &text) {
+  std::string out;
+  for (char c : text) {
+    if (c == '"' || c == '\\') out += '\\';
+    if (static_cast<unsigned char>(c) >= 0x20) out += c;
+  }
+  return out;
+}
 
 // 香橙派上的预览服务：读 ROS 画面和状态，给电脑提供 JPEG 视频、状态和设置。
 class DesktopServer : public rclcpp::Node {
@@ -42,10 +54,32 @@ public:
     const int port = declare_parameter("port", 8080);
     const auto source = declare_parameter("camera_source", "usb");
     const auto mode = declare_parameter("mode", "preview");
-    const bool serial_simulated = declare_parameter("serial_simulated", false);
-    // 靠近测试用的参考点，画在预览画面上，坐标以相机原图为准。
+    const auto camera_settle_ms = declare_parameter("camera_settle_ms", 700);
+    plan_ttl_ = std::chrono::milliseconds(declare_parameter("delivery.preview_hold_ms", 1500)) + 500ms;
+    const double zone_long_edge_m = declare_parameter("delivery.zone_long_edge_m", 0.66);
+    const double pitch_correction_limit_deg = declare_parameter("delivery.pitch_correction_limit_deg", 0.0);
+    const double pitch_correction_max_camera_deg = declare_parameter("delivery.pitch_correction_max_camera_deg", 25.0);
+    // 追踪测试用的参考点与低头复查爪尖线，画在预览画面上，坐标以相机原图为准。
     const auto point_x = declare_parameter("point.x0", 640.0);
-    const auto point_y = declare_parameter("point.y0", 550.0);
+    const auto point_y = declare_parameter("point.y0", 630.0);
+    const int verify_min_y = declare_parameter("grab.verify_min_y", 200);
+    const int verify_x_offset = declare_parameter("grab.verify_x_offset", 0);
+    const double verify_half_top_ratio = declare_parameter("grab.verify_half_top_ratio", 0.11);
+    const double verify_half_bottom_ratio = declare_parameter("grab.verify_half_bottom_ratio", 0.24);
+    const double corridor_half_m = declare_parameter("trans.corridor_half_m", 0.025);
+    SafetyCalib calib;
+    calib.width = static_cast<double>(declare_parameter("calibration.calib_width", 1280));
+    calib.height = static_cast<double>(declare_parameter("calibration.calib_height", 720));
+    calib.fx = declare_parameter("calibration.fx", 0.0);
+    calib.fy = declare_parameter("calibration.fy", 0.0);
+    calib.cx = declare_parameter("calibration.cx", 0.0);
+    calib.cy = declare_parameter("calibration.cy", 0.0);
+    calib.dist_coeffs = declare_parameter("calibration.dist_coeffs", std::vector<double>{0.0, 0.0, 0.0, 0.0, 0.0});
+    calib.forward_m = declare_parameter("calibration.forward_m", 0.122);
+    calib.right_m = declare_parameter("calibration.right_m", 0.0);
+    calib.height_m = declare_parameter("calibration.height_m", 0.149);
+    calib.pitch_offset_deg = declare_parameter("calibration.pitch_offset_deg", 0.0);
+    calib.tilt_radius_m = declare_parameter("calibration.tilt_radius_m", 0.0);
     if (source != "usb" && source != "http") throw std::invalid_argument("camera_source");
     const auto width = declare_parameter("preview_width", 640);
     const auto height = declare_parameter("preview_height", 360);
@@ -86,12 +120,52 @@ public:
         std::lock_guard lock(mutex_);
         selected_ = std::move(message);
       });
+    if (mode == "track") {
+      track_ = create_subscription<TrackError>("track_test/error", rclcpp::SensorDataQoS().keep_last(1),
+        [this](TrackError::ConstSharedPtr message) {
+          std::lock_guard lock(mutex_);
+          track_error_ = std::move(message);
+        });
+    }
+    if (mode == "deliver") {
+      delivery_plan_ = create_subscription<Image>("deliver_test/preview", rclcpp::QoS(1).transient_local(),
+        [this](Image::ConstSharedPtr image) {
+          std::lock_guard lock(mutex_);
+          planned_frame_ = std::move(image);
+          plan_received_ = std::chrono::steady_clock::now();
+        });
+      server_.Get("/safety/plan", [this](const auto &, auto &response) {
+        Image::ConstSharedPtr image;
+        {
+          std::lock_guard lock(mutex_);
+          if (phase_ == "plan_preview" && std::chrono::steady_clock::now() - plan_received_ < plan_ttl_)
+            image = planned_frame_;
+        }
+        if (!image || image->encoding != "bgr8" || !image->width || !image->height ||
+            image->step < 3ULL * image->width || image->data.size() != 1ULL * image->step * image->height) {
+          response.status = 404;
+          return;
+        }
+        const cv::Mat frame(image->height, image->width, CV_8UC3,
+                            const_cast<unsigned char *>(image->data.data()), image->step);
+        std::vector<uchar> jpeg;
+        if (!cv::imencode(".jpg", frame, jpeg, {cv::IMWRITE_JPEG_QUALITY, quality_.load()})) {
+          response.status = 500;
+          return;
+        }
+        response.set_header("Cache-Control", "no-store");
+        response.set_content(reinterpret_cast<const char *>(jpeg.data()), jpeg.size(), "image/jpeg");
+      });
+    }
     status_ = create_subscription<MatchState>("match/state", rclcpp::QoS(1).transient_local(),
       [this](const MatchState &message) {
         std::lock_guard lock(mutex_);
+        if (phase_ == "plan_preview" && message.phase != "plan_preview") planned_frame_.reset();
         stage_ = message.stage;
+        phase_ = message.phase;
+        note_ = message.note;
         frames_ = message.frames;
-        if (stage_ != "track") selected_.reset();
+        if (stage_ != "track" && stage_ != "grab") selected_.reset();
       });
     input_ = create_subscription<Image>("vision/preview", rclcpp::SensorDataQoS().keep_last(1),
       [this](Image::ConstSharedPtr image) {
@@ -113,14 +187,16 @@ public:
       response.set_content(std::string(std::istreambuf_iterator<char>(file), {}), "text/html; charset=utf-8");
     });
     // callback：客户端轮询 /status，读取当前任务阶段、视频是否可用、以及可调的设置。
-    server_.Get("/status", [this, source, mode, serial_simulated](const auto &, auto &response) {
+    server_.Get("/status", [this, source, mode](const auto &, auto &response) {
       const auto confidence = read_confidence();
       std::lock_guard lock(mutex_);
       auto json = "{\"camera_source\":\"" + source + "\",\"jpeg_quality\":" +
         std::to_string(quality_.load()) + ",\"task\":{\"stage\":\"" + (stage_.empty() ? "preview" : stage_) +
-        "\",\"frames\":" + std::to_string(frames_) + "}";
+        "\",\"phase\":\"" + json_escape(phase_) + "\",\"frames\":" + std::to_string(frames_) +
+        ",\"note\":\"" + json_escape(note_) + "\"}";
       json += video_available() ? ",\"video_available\":true" : ",\"video_available\":false";
-      const char *test = mode == "approach" ? "approach_test_node" : mode == "camera_test" ? "camera_test_node" : "";
+      const char *test = mode == "track" ? "track_test_node" : mode == "camera_test" ? "camera_test_node" :
+        mode == "deliver" ? "deliver_test_node" : "";
       json += ",\"test_node\":\"" + std::string(test) + "\",\"serial\":{\"open\":" +
         (serial_state_.open ? "true" : "false");
       if (serial_state_.team == "red" || serial_state_.team == "blue") {
@@ -131,7 +207,6 @@ public:
         json += ",\"command\":" + std::to_string(serial_feedback_->command) +
           ",\"value\":" + std::to_string(serial_feedback_->value);
       }
-      json += serial_simulated ? ",\"simulated\":true" : ",\"simulated\":false";
       json += ",\"seq\":" + std::to_string(serial_seq_);
       json += ",\"frames\":[";
       for (const auto &line : serial_lines_) {
@@ -206,14 +281,34 @@ public:
         }, [this](bool) { --viewers_; });
     });
     safety_http_ = std::make_unique<SafetyHttp>(*this, server_,
-      declare_parameter("yolo_enabled", false), point_x, point_y, [this] {
+      declare_parameter("yolo_enabled", false), point_x, point_y, verify_min_y, verify_x_offset,
+      verify_half_top_ratio, verify_half_bottom_ratio, corridor_half_m, zone_long_edge_m,
+      pitch_correction_limit_deg, pitch_correction_max_camera_deg, calib, [this] {
         std::lock_guard lock(mutex_);
-        return stage_ == "track" ? selected_ : Objects::ConstSharedPtr{};
+        return (stage_ == "track" || stage_ == "grab") ? selected_ : Objects::ConstSharedPtr{};
+      }, [this] {
+        std::lock_guard lock(mutex_);
+        return phase_.empty() ? stage_ : stage_ + "/" + phase_;
+      }, [this] {
+        std::lock_guard lock(mutex_);
+        return track_error_;
+      }, [this, camera_settle_ms](const std_msgs::msg::Header &header) {
+        std::lock_guard lock(mutex_);
+        SafetyPitch pitch;
+        if (camera_angle_) {
+          const auto elapsed = rclcpp::Time(header.stamp) - rclcpp::Time(serial_state_.camera_changed);
+          pitch.settling = elapsed.nanoseconds() < camera_settle_ms * 1'000'000LL;
+          if (!pitch.settling) pitch.degrees = camera_angle_;
+        }
+        return pitch;
       });
     if (!server_.bind_to_port(host, port)) throw std::runtime_error("无法监听 HTTP 端口");
     // HTTP 接请求和图像压缩各跑各的，ROS 的 spin 在 main() 里继续接话题和参数服务回复。
     http_ = std::thread([this] { server_.listen_after_bind(); });
-    encode_ = std::thread([=] { encode_loop(width, height, point_x, point_y); });
+    encode_ = std::thread([=] {
+      encode_loop(width, height, point_x, point_y, verify_min_y, verify_x_offset,
+                  verify_half_top_ratio, verify_half_bottom_ratio, mode == "track");
+    });
     RCLCPP_INFO(get_logger(), "[DesktopServer] http://%s:%d (%s)", host.c_str(), port, source.c_str());
   }
 
@@ -228,30 +323,20 @@ public:
 private:
   // 只开预览时没有 YOLO 节点。这时用 nullopt 表示拿不到置信度，客户端会禁用对应的设置。
   std::optional<double> read_confidence() {
-    if (!read_settings_->service_is_ready()) return std::nullopt;
     auto request = std::make_shared<ReadSettings::Request>();
     request->names = {"yolo.conf_threshold"};
-    auto result = read_settings_->async_send_request(request);
-    if (result.wait_for(400ms) != std::future_status::ready) {
-      read_settings_->remove_pending_request(result);
-      return std::nullopt;
-    }
-    const auto reply = result.get();
-    if (reply->values.size() != 1 || reply->values[0].type != rcl_interfaces::msg::ParameterType::PARAMETER_DOUBLE)
+    const auto reply = call_service<ReadSettings>(read_settings_, request, 400ms);
+    if (!reply || reply->values.size() != 1 ||
+        reply->values[0].type != rcl_interfaces::msg::ParameterType::PARAMETER_DOUBLE)
       return std::nullopt;
     return reply->values[0].double_value;
   }
 
   bool write_confidence(double confidence) {
-    if (!write_settings_->service_is_ready()) return false;
     auto request = std::make_shared<WriteSettings::Request>();
     request->parameters.push_back(rclcpp::Parameter("yolo.conf_threshold", confidence).to_parameter_msg());
-    auto result = write_settings_->async_send_request(request);
-    if (result.wait_for(1500ms) != std::future_status::ready) {
-      write_settings_->remove_pending_request(result);
-      return false;
-    }
-    return result.get()->result.successful;
+    const auto reply = call_service<WriteSettings>(write_settings_, request, 1500ms);
+    return reply && reply->result.successful;
   }
 
   // newest_ 还可能留着旧图。两秒没收到新画面，就向客户端报告无视频。
@@ -260,11 +345,14 @@ private:
   }
 
   // 每 100 ms 检查一次。先在锁内取出最新画面和状态，缩放、画框和压缩都放在锁外。
-  void encode_loop(int width, int height, double point_x, double point_y) {
+  void encode_loop(int width, int height, double point_x, double point_y,
+                   int verify_min_y, int verify_x_offset, double verify_half_top_ratio,
+                   double verify_half_bottom_ratio, bool show_track) {
     Image::ConstSharedPtr last;
+    TrackError::ConstSharedPtr last_track;
     int last_quality = 0;
     bool last_target = false;
-    std::string last_stage;
+    std::string last_stage, last_phase;
     std::optional<int> last_angle;
     while (!stop_) {
       const auto next = std::chrono::steady_clock::now() + 100ms;
@@ -274,22 +362,30 @@ private:
         continue;
       }
       Image::ConstSharedPtr image;
+      TrackError::ConstSharedPtr track;
       Objects::ConstSharedPtr selected;
-      std::string stage;
+      std::string stage, phase;
       std::optional<int> angle;
       {
         std::lock_guard lock(mutex_);
-        if (video_available()) image = newest_;
+        if (video_available()) {
+          const bool show_plan = phase_ == "plan_preview" && planned_frame_ &&
+            std::chrono::steady_clock::now() - plan_received_ < plan_ttl_;
+          image = show_plan ? planned_frame_ : newest_;
+        }
+        track = track_error_;
         selected = selected_;
         stage = stage_;
+        phase = phase_;
         angle = camera_angle_;
       }
-      // 目标框和画面必须是同一帧，避免把前一帧的框画到新画面上。
+      if (track && (!image || !target_stamp_fresh(track->header, image->header, 500'000'000))) track.reset();
+      // 目标框允许略滞后于最新画面（跨节点流水线延时），避免黄框在 HTTP 轮询间隙闪烁。
       const int quality = quality_;
-      const bool has_target = image && stage == "track" && selected &&
-        selected->header.stamp == image->header.stamp && !selected->items.empty();
-      if (image && (image != last || quality != last_quality || has_target != last_target ||
-          stage != last_stage || angle != last_angle) && image->encoding == "bgr8" &&
+      const bool has_target = image && (stage == "track" || stage == "grab") && selected &&
+        target_stamp_fresh(selected->header, image->header) && !selected->items.empty();
+      if (image && (image != last || track != last_track || quality != last_quality || has_target != last_target ||
+          stage != last_stage || phase != last_phase || angle != last_angle) && image->encoding == "bgr8" &&
           image->width && image->height && image->step >= image->width * 3 &&
           image->data.size() >= static_cast<size_t>(image->step) * image->height) {
         try {
@@ -298,15 +394,36 @@ private:
           cv::Mat small;
           const double scale = std::min({1.0, double(width) / frame.cols, double(height) / frame.rows});
           cv::resize(frame, small, {}, scale, scale, cv::INTER_AREA);
-          // 参考点按缩略后的比例画，靠近测试时用它对齐物块底边。
+          // 参考点按缩略后的比例画，追踪测试时用它对齐物块底边。
           const cv::Point reference(cvRound(point_x * scale), cvRound(point_y * scale));
           if (reference.x >= 0 && reference.y >= 0 && reference.x < small.cols && reference.y < small.rows) {
             cv::drawMarker(small, reference, {80, 255, 80}, cv::MARKER_CROSS, 14, 2);
             cv::circle(small, reference, 4, {80, 255, 80}, 1, cv::LINE_AA);
           }
+          // 低头复查（或相机俯角 >= 60°）时标出 verify_min_y 爪尖阈值线和 V 形爪口检测区。
+          const bool show_verify = (stage == "grab" && phase == "verify") ||
+            stage == "grab_closed" || stage == "identify_load" || (angle && *angle >= 60);
+          if (show_verify && verify_min_y >= 0 && verify_min_y < frame.rows) {
+            const int vy = cvRound(verify_min_y * scale);
+            const int cx = cvRound((point_x + verify_x_offset) * scale);
+            const double w_small = frame.cols * scale;
+            const int half_top = cvRound(verify_half_top_ratio * w_small);
+            const int half_bot = cvRound(verify_half_bottom_ratio * w_small);
+            const int y_knee = vy + cvRound((0.13 * w_small) / 0.42);
+            cv::line(small, {0, vy}, {small.cols - 1, vy}, {255, 80, 255}, 1, cv::LINE_AA);
+            cv::line(small, {cx - half_top, vy}, {cx - half_bot, y_knee}, {255, 220, 40}, 1, cv::LINE_AA);
+            cv::line(small, {cx + half_top, vy}, {cx + half_bot, y_knee}, {255, 220, 40}, 1, cv::LINE_AA);
+            if (y_knee < small.rows - 1) {
+              cv::line(small, {cx - half_bot, y_knee}, {cx - half_bot, small.rows - 1}, {255, 220, 40}, 1, cv::LINE_AA);
+              cv::line(small, {cx + half_bot, y_knee}, {cx + half_bot, small.rows - 1}, {255, 220, 40}, 1, cv::LINE_AA);
+            }
+            cv::putText(small, "verify_min_y: " + std::to_string(verify_min_y),
+              {10, std::max(14, vy - 5)}, cv::FONT_HERSHEY_SIMPLEX, .46, {255, 80, 255}, 1, cv::LINE_AA);
+          }
           std::string display_stage = stage == "search" ? "goto / S1 search" : stage;
-          if (stage == "track") {
-            display_stage = "goto / S2 track";
+          if (stage == "track") display_stage = "goto / S2 track";
+          if (stage == "grab_closed") display_stage = "grab / claw closed";
+          if (stage == "track" || stage == "grab") {
             if (has_target) {
               const auto &item = selected->items.front();
               const cv::Point upper(cvRound(item.x1*scale), cvRound(item.y1*scale));
@@ -315,9 +432,27 @@ private:
               cv::putText(small, "target", {upper.x, std::max(15, upper.y-3)}, cv::FONT_HERSHEY_SIMPLEX, .48, {0,255,255}, 1);
             }
           }
-          if (!display_stage.empty()) cv::putText(small, display_stage, {8,18}, cv::FONT_HERSHEY_SIMPLEX, .5, {30,210,250}, 1, cv::LINE_AA);
-          if (angle) cv::putText(small, "cam_angle: " + std::to_string(*angle), {8,38},
+          if (!display_stage.empty()) {
+            const cv::Point origin(10, 31);
+            cv::putText(small, display_stage, origin, cv::FONT_HERSHEY_SIMPLEX, .95, {0,0,0}, 4, cv::LINE_AA);
+            cv::putText(small, display_stage, origin, cv::FONT_HERSHEY_SIMPLEX, .95, {30,210,250}, 2, cv::LINE_AA);
+          }
+          if (angle) cv::putText(small, "cam_angle: " + std::to_string(*angle), {10,52},
             cv::FONT_HERSHEY_SIMPLEX, .5, {30,210,250}, 1, cv::LINE_AA);
+          if (show_track) {
+            std::string label = "Waiting for detections";
+            if (track) {
+              label = track->target_visible
+                ? cv::format("(%+d, %+d) px  |  limits (%d, %d) px  |  %s",
+                    static_cast<int>(track->dx_px), static_cast<int>(track->dy_px),
+                    track->dx_thres, track->dy_thres, track->within_tolerance ? "Aligned" : "Outside tolerance")
+                : cv::format("No target  |  limits (%d, %d) px", track->dx_thres, track->dy_thres);
+            }
+            const cv::Point origin(10, 74);
+            const cv::Scalar color = track && track->within_tolerance ? cv::Scalar{80,255,80} : cv::Scalar{30,210,250};
+            cv::putText(small, label, origin, cv::FONT_HERSHEY_SIMPLEX, .5, {0,0,0}, 3, cv::LINE_AA);
+            cv::putText(small, label, origin, cv::FONT_HERSHEY_SIMPLEX, .5, color, 1, cv::LINE_AA);
+          }
           // 新 JPEG 编好后再换掉缓存。正在发送上一张的客户端仍持有它自己的 shared_ptr。
           auto jpeg = std::make_shared<std::vector<uchar>>();
           if (cv::imencode(".jpg", small, *jpeg, {cv::IMWRITE_JPEG_QUALITY, quality})) {
@@ -332,9 +467,11 @@ private:
           RCLCPP_WARN(get_logger(), "[DesktopServer] %s", error.what());
         }
         last = image;
+        last_track = track;
         last_quality = quality;
         last_target = has_target;
         last_stage = stage;
+        last_phase = phase;
         last_angle = angle;
       }
       std::this_thread::sleep_until(next);
@@ -349,14 +486,17 @@ private:
   std::atomic<bool> stop_{false};
   std::atomic<int> quality_{65}, viewers_{0};
   std::chrono::steady_clock::time_point frame_received_{};
+  std::chrono::steady_clock::time_point plan_received_{};
+  std::chrono::milliseconds plan_ttl_{2s};
   std::thread http_, encode_;
-  Image::ConstSharedPtr newest_;
+  Image::ConstSharedPtr newest_, planned_frame_;
   std::shared_ptr<const std::vector<uchar>> jpeg_;
   uint64_t serial_{0};
-  std::string stage_;
+  std::string stage_, phase_, note_;
   uint64_t frames_{0};
   std::optional<int> camera_angle_;
   Objects::ConstSharedPtr selected_;
+  TrackError::ConstSharedPtr track_error_;
   rclcpp::Client<ReadSettings>::SharedPtr read_settings_;
   rclcpp::Client<WriteSettings>::SharedPtr write_settings_;
   RobotState serial_state_;
@@ -367,7 +507,9 @@ private:
   rclcpp::Subscription<Feedback>::SharedPtr feedback_;
   rclcpp::Subscription<RobotState>::SharedPtr robot_;
   rclcpp::Subscription<Objects>::SharedPtr target_;
+  rclcpp::Subscription<TrackError>::SharedPtr track_;
   rclcpp::Subscription<Image>::SharedPtr input_;
+  rclcpp::Subscription<Image>::SharedPtr delivery_plan_;
   rclcpp::Subscription<MatchState>::SharedPtr status_;
 };
 
