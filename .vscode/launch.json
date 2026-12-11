@@ -17,7 +17,7 @@
             "serverpath": "C:/Users/34846/Downloads/xpack-openocd-0.12.0-7-win32-x64/xpack-openocd-0.12.0-7/bin/openocd.exe",
             "armToolchainPath": "C:/Users/34846/AppData/Local/stm32cube/bundles/gnu-tools-for-stm32/14.3.1+st.2/bin",
             "gdbPath": "C:/Users/34846/AppData/Local/stm32cube/bundles/gnu-tools-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
-            "device": "STM32F407VG",
+            "device": "STM32F407VE",
             "liveWatch": {
                 "enabled": true,
                 "samplesPerSecond": 4
@@ -41,7 +41,7 @@
             "serverpath": "C:/Users/34846/Downloads/xpack-openocd-0.12.0-7-win32-x64/xpack-openocd-0.12.0-7/bin/openocd.exe",
             "armToolchainPath": "C:/Users/34846/AppData/Local/stm32cube/bundles/gnu-tools-for-stm32/14.3.1+st.2/bin",
             "gdbPath": "C:/Users/34846/AppData/Local/stm32cube/bundles/gnu-tools-for-stm32/14.3.1+st.2/bin/arm-none-eabi-gdb.exe",
-            "device": "STM32F407VG",
+            "device": "STM32F407VE",
             "liveWatch": {
                 "enabled": true,
                 "samplesPerSecond": 4
