@@ -64,7 +64,8 @@ void SystemClock_Config(void);
 /* USER CODE BEGIN 0 */
 static uint16_t hb_cnt = 0;     /* 心跳计数器：25 x 20ms = 500ms */
 
-/* 按键（PA0）：按下 -> 执行打散序列，打散完成后由 control.c 发 FB_START=1 通知上位机 */
+/* 按键启动任务（PA0）：按下 -> 发 FB_START=1 通知上位机开始任务 */
+static volatile uint8_t s_start_req = 0u;
 static uint8_t s_key_last = 0u;
 static uint8_t s_key_cnt  = 0u;
 
@@ -90,7 +91,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
       Control_Update();    /* 状态机 + 速度环 + PWM + 舵机 */
     }
 
-    /* ---------- 按键 PA0：按下 -> 执行打散序列 ---------- */
+    /* ---------- 按键 PA0：按下 -> 通知上位机启动任务 ---------- */
     {
       uint8_t raw = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_0) == GPIO_PIN_SET) ? 1u : 0u;
 
@@ -100,7 +101,7 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
         {
           s_key_last = raw;
           s_key_cnt  = 0u;
-          if (raw) { Control_StartScatter(); }   /* 按键触发打散 */
+          if (raw) { s_start_req = 1u; }
         }
       }
       else
@@ -263,6 +264,13 @@ int main(void)
         int  ln = sprintf(lb, "<%u %d>\r\n", (unsigned)lc, (int)lv);
         HAL_UART_Transmit(&huart3, (uint8_t *)lb, (uint16_t)ln, 20);
       }
+    }
+
+    /* 按键按下 -> 发 00,1 通知上位机开始任务（FB_START=0x00，值 1）*/
+    if (s_start_req)
+    {
+      s_start_req = 0u;
+      Comm_SendStart(1u);
     }
 
     /* ===== 每 500ms 打印【车头回正】相关调试信息 ===== */
