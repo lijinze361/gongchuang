@@ -37,7 +37,7 @@ extern "C" {
 #define CTRL_PX2DEG_K      (6.25f)    /* 角度(deg) = 像素 × kx × 6.25；kx=0.004 时 40px = 1° */
 #define CTRL_TRK_KP        (0.40f)    /* 角度误差(度) -> 转向量（沿用定角转向 KP）*/
 #define CTRL_TRK_KD        (0.04f)    /* 角速度阻尼，抑制过冲（沿用定角转向 KD）*/
-#define CTRL_TRK_MAX_W     (3.0f)     /* 追踪转向速度上限（3 -> 约 77°/s）*/
+#define CTRL_TRK_MAX_W     (9.3f)     /* 追踪转向速度上限：9.3 单位 ≈ 125°/s（斜率 0.0065 单位/px 时 dx≈1430px 到顶）*/
 #define CTRL_TRK_TOL_DEG   (1.5f)     /* 角度误差小于它就不再转 */
 
 #define CTRL_RX_TIMEOUT_MS (500u)     /* TRACK 模式下 0.5 秒没收到帧就停车 */

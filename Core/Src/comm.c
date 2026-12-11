@@ -302,8 +302,9 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
         break;
 
     case CMD_TURN:
-        if (val > 1000)       { val = 1000; }
-        else if (val < -1000) { val = -1000; }
+        /* dx 是像素误差：±1600（Y25 的量程已放宽，转向也统一到 1600，够了）*/
+        if (val > 1600)       { val = 1600; }
+        else if (val < -1600) { val = -1600; }
         s_x_px = val;
         break;
 
