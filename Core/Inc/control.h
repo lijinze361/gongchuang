@@ -53,7 +53,7 @@ extern "C" {
 #define CTRL_TURN_KP       (0.9f)     /* 角度误差(度) -> 转向量（配合 KD 用；串口 UK 可调）*/
 #define CTRL_TURN_KD       (0.07f)    /* 角速度阻尼，越大越不容易过冲（串口 UD 可调）*/
 #define CTRL_TURN_TOL_DEG  (3.0f)     /* 误差小于它算完成（角度允许一点误差，换取更快；串口 UT 可调）*/
-#define CTRL_TURN_MAX_W    (14.0f)    /* 转动速度上限：14 ≈ 185°/s（串口 UW 可调）*/
+#define CTRL_TURN_MAX_W    (18.0f)    /* 转动速度上限：18 ≈ 235°/s（串口 UW 可调，200 以上受 20ms 周期限制）*/
 #define CTRL_TURN_BRAKE_TICKS (4u)    /* 到位后刹车拍数（4 × 20ms = 80ms）*/
 #define CTRL_TURN_MS_PER_DEG (40.0f)  /* 满速约 75°/s，1 度 ≈ 40ms，用来放宽多圈转角的超时 */
 
