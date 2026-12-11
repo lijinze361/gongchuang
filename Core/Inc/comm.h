@@ -61,8 +61,19 @@ uint8_t  Comm_GetLastCmd(void);      /* 最近收到的命令字（调试用）*
 
 /* 调试用：从 FIFO 里取一条收到的命令，返回 false 表示队列空 */
 bool     Comm_GetLog(uint8_t *cmd, int16_t *val);
-/* 主循环调用：取一条 ASCII 命令回显（"#TK=400"），返回字节数，0 = 没有 */
-uint8_t  Comm_GetEcho(char *buf);
+/* 调试口（USART3）输出：非阻塞，直接进发送环形缓冲 */
+void     Comm_DebugPut(const char *s, uint16_t n);
+
+/* 主循环调用：处理发送侧 resync 并推动 DMA 发送 */
+void     Comm_Flush(void);
+
+/* 由 main.c 的 HAL 回调转发 */
+void     Comm_TxComplete(UART_HandleTypeDef *hu);
+void     Comm_TxError(UART_HandleTypeDef *hu);
+
+/* 线路质量统计（调试行 ue= / td=）*/
+uint32_t Comm_GetUartErr(void);
+uint32_t Comm_GetTxDrop(void);
 uint32_t Comm_GetLogDrop(void);       /* 因队列满被丢弃的条数 */
 
 /* ---------- 一次性事件（读后自动清除） ---------- */
@@ -78,7 +89,7 @@ bool Comm_TakeStop(void);          /* 收到过 08 停车：读后自动清除 *
 /* 只置标志，由 Comm_SendTask 在主循环里真正发出 */
 void Comm_SendStart(uint8_t v);              /* 1 = 启动任务，2 = 复位 */
 
-/* 立即发送（会阻塞约 0.5ms，只能主循环调用） */
+/* 立即入队发送（非阻塞，DMA 后台完成）*/
 void Comm_SendAngle(uint16_t deg);           /* 绝对角度 0~360 */
 
 /* 中断里调用：只置标志，主循环真正发送 */

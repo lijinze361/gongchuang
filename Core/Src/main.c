@@ -143,7 +143,17 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
   }
   else if ((huart->Instance == USART2) || (huart->Instance == USART3))
   {
-    Comm_RxWatchdog();
+    Comm_TxError(huart);   /* 发送侧登记：主循环会复位发送指针 */
+    Comm_RxWatchdog();     /* 接收侧立刻重新挂上 DMA */
+  }
+}
+
+/* DMA 发送完成：把发送环形的已发长度推进，并继续发剩下的 */
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+  if ((huart->Instance == USART2) || (huart->Instance == USART3))
+  {
+    Comm_TxComplete(huart);
   }
 }
 /* USER CODE END 0 */
@@ -244,16 +254,6 @@ int main(void)
 
 
 
-    /* ===== ASCII 调参命令回显：证明命令被识别了（#TK=400）===== */
-    {
-      char    eb[24];
-      uint8_t en = Comm_GetEcho(eb);
-
-      if (en > 0u)
-      {
-        HAL_UART_Transmit(&huart3, (uint8_t *)eb, (uint16_t)en, 20);
-      }
-    }
 
     /* ===== 把香橙派发来的命令逐条打到调试口（USART3）===== */
     {
@@ -264,7 +264,7 @@ int main(void)
       {
         char lb[24];
         int  ln = sprintf(lb, "<%u %d>\r\n", (unsigned)lc, (int)lv);
-        HAL_UART_Transmit(&huart3, (uint8_t *)lb, (uint16_t)ln, 20);
+        Comm_DebugPut(lb, (uint16_t)ln);
       }
     }
 
@@ -278,7 +278,7 @@ int main(void)
     /* ===== 每 500ms 打印调试信息 ===== */
     if ((HAL_GetTick() - last_rep_ms) >= SRV_REPORT_MS)
     {
-      char b[128];
+      char b[176];
       int  n;
 
       last_rep_ms = HAL_GetTick();
@@ -286,7 +286,7 @@ int main(void)
       float kx, ky;
       Control_GetKp(&kx, &ky);
 
-      n = sprintf(b, "st=%u I1=%d I2=%d V=%d W=%d TL=%d TR=%d L=%d R=%d kx=%d ky=%d kk=%u Vb=%d d=%u\r\n",
+      n = sprintf(b, "st=%u I1=%d I2=%d V=%d W=%d TL=%d TR=%d L=%d R=%d kx=%d ky=%d kk=%u Vb=%d d=%u ue=%lu td=%lu\r\n",
                   (unsigned)g_dbg.state,
                   (int)g_dbg.y_px,                 /* I1: 前后误差 px */
                   (int)g_dbg.x_px,                 /* I2: 转向误差 px */
@@ -300,8 +300,10 @@ int main(void)
                   (int)(ky * 1000.0f),             /* ky x1000 */
                   (unsigned)Motor_GetKickPct(),    /* kk: 学到的起转占空比 % */
                   (int)(Motor_GetVbat() * 10.0f),  /* Vb: 电池电压 x10 */
-                  (unsigned)Motor_GetTestDuty());  /* d : D 测试占空比（正常 0）*/
-      HAL_UART_Transmit(&huart3, (uint8_t *)b, (uint16_t)n, 20);
+                  (unsigned)Motor_GetTestDuty(),   /* d : D 测试占空比（正常 0）*/
+                  (unsigned long)Comm_GetUartErr(), /* ue: 串口错误次数 */
+                  (unsigned long)Comm_GetTxDrop()); /* td: 发送缓冲满丢弃字节数 */
+      Comm_DebugPut(b, (uint16_t)n);
     }
 
     /* 周期上报绝对角度 0~360（ANGLE_REPORT_MS = 0 时关闭）*/
