@@ -24,7 +24,7 @@ extern "C" {
 #define CTRL_PIX_DEAD      (20.0f)    /* 已经对准的判定（20px ≈ 1.25°）：和香橙派 align_px=20 保持一致 */
 #define CTRL_PIX_DEAD_Y    (20.0f)    /* 前后方向的死区（px），单独可调，防止前后反复走 */
 
-#define CTRL_V_MAX         (20.0f)    /* 前进/后退量限幅（对称，慢速版）*/
+#define CTRL_V_MAX         (40.0f)    /* 前进/后退量限幅：40 单位 = 700mm/s（Y25 时 dy=1600px 到顶）*/
 #define CTRL_V_RAMP_STEP   (2.0f)     /* 起步时前进量每 20ms 最多增加多少（单位/拍）：
                                         2.0 = 1750mm/s^2，0 -> 满速约 0.6s / 31cm；串口 VA<n> 可调，
                                         调大到 3~4 起步更猛但车头容易翘 */

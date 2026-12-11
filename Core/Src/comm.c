@@ -295,9 +295,9 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
         break;                      /* 语义待定，当前忽略 */
 
     case CMD_STRAIGHT:
-        /* 上位机量程 ±320，这里放宽到 ±1000 只为挡住野值 */
-        if (val > 1000)       { val = 1000; }
-        else if (val < -1000) { val = -1000; }
+        /* dy 是像素误差：±1600（Y25 时正好到 40 单位上限 = 700mm/s），再外面只是挡野值 */
+        if (val > 1600)       { val = 1600; }
+        else if (val < -1600) { val = -1600; }
         s_y_px = val;
         break;
 
