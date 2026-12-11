@@ -85,6 +85,7 @@ static volatile int16_t  s_log_val[COMM_LOG_SIZE];
 static volatile uint8_t  s_log_head;
 static volatile uint8_t  s_log_tail;
 static volatile uint32_t s_log_drop;
+static volatile uint8_t  s_log_en = 1u;   /* 1 = 把收到的命令打到调试口（LG0 关掉，省带宽）*/
 static volatile uint8_t  s_sdone_pending;   /* 直行完成回包待发 */
 static volatile uint8_t  s_start_pending;   /* START 待发 */
 static volatile uint8_t  s_start_val;       /* START 的值：1=启动，2=复位 */
@@ -316,7 +317,8 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
     s_start_wait_pc = 0u;           /* PC 已经开口，欠它的 START 可以发了 */
     s_last_cmd   = cmd;
 
-    /* 入队，供主循环打到调试口 */
+    /* 入队，供主循环打到调试口（LG0 可关闭，视觉帧率高时省带宽）*/
+    if (s_log_en != 0u)
     {
         uint8_t nxt = (uint8_t)((s_log_head + 1u) % COMM_LOG_SIZE);
         if (nxt != s_log_tail)
@@ -436,6 +438,7 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *     DV<n>    直行末段减速度 mm/s^2       默认 2000
  *     VA<n>    起步斜坡 ×10（单位/拍）      默认 8
  *     AX       立即停车（等价于二进制 08）
+ *     LG<n>    1=把收到的命令打到调试口（默认），0=关掉（视觉帧率高时省带宽）
  *
  *   例：PD25   TK500   TW20   pd=25   都可以（大小写不敏感）
  *   每条成功的命令都会回显一行  #TK=400
@@ -563,7 +566,17 @@ static void comm_ascii_line(const char *s, uint8_t n)
 
     if (got == 0u) { return; }
 
-    if ((nm[0] == 'P') && (nm[1] == 'D'))
+    if ((nm[0] == 'L') && (nm[1] == 'G'))
+    {
+        s_log_en = (val != 0) ? 1u : 0u;
+        if (s_log_en == 0u)
+        {
+            s_log_head = 0u;                 /* 关掉时清空积压 */
+            s_log_tail = 0u;
+        }
+        comm_echo("LG", (int32_t)s_log_en);
+    }
+    else if ((nm[0] == 'P') && (nm[1] == 'D'))
     {
         Control_SetPixDead((float)val);
         comm_echo("PD", val);
