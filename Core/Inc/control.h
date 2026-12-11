@@ -50,11 +50,11 @@ extern "C" {
 /* 车顺时针（右转）时 yaw 是增大(+1)还是减小(-1)：实测是减小 → -1 */
 #define CTRL_YAW_DIR       (-1)
 
-#define CTRL_TURN_KP       (0.4f)     /* 角度误差(度) -> 转向量（原 2.5，太高会振荡）*/
-#define CTRL_TURN_KD       (0.04f)    /* 角速度阻尼（用陀螺仪 wz，无噪声）；若振荡加剧改成 -0.04 */
-#define CTRL_TURN_TOL_DEG  (1.5f)     /* 误差小于它算完成（原 3.0）*/
-#define CTRL_TURN_MAX_W    (8.0f)     /* 转动速度上限（原 25，约 75°/s；8≈100°/s）*/
-#define CTRL_TURN_BRAKE_TICKS (5u)    /* 到位后刹车拍数（5 × 20ms = 100ms）*/
+#define CTRL_TURN_KP       (0.9f)     /* 角度误差(度) -> 转向量（配合 KD 用；串口 UK 可调）*/
+#define CTRL_TURN_KD       (0.07f)    /* 角速度阻尼，越大越不容易过冲（串口 UD 可调）*/
+#define CTRL_TURN_TOL_DEG  (3.0f)     /* 误差小于它算完成（角度允许一点误差，换取更快；串口 UT 可调）*/
+#define CTRL_TURN_MAX_W    (14.0f)    /* 转动速度上限：14 ≈ 185°/s（串口 UW 可调）*/
+#define CTRL_TURN_BRAKE_TICKS (4u)    /* 到位后刹车拍数（4 × 20ms = 80ms）*/
 #define CTRL_TURN_MS_PER_DEG (40.0f)  /* 满速约 75°/s，1 度 ≈ 40ms，用来放宽多圈转角的超时 */
 
 /* ================= 盲走距离（MOVE_CM） ================= */
@@ -127,6 +127,12 @@ void Control_Init(void);
 /* 必须在 TIM2 的 20ms 中断里调用 */
 void Control_Update(void);
 
+
+/* 定角转向运行时可调（串口 UK/UD/UW/UT）*/
+void Control_SetTurnKp(float v);
+void Control_SetTurnKd(float v);
+void Control_SetTurnMaxW(float v);
+void Control_SetTurnTol(float v);
 
 /* 串口 G<deg>：手动把夹爪舵机打到指定角度（0~180），用于找机械限位 */
 void Control_SetGrabAngle(uint8_t deg);

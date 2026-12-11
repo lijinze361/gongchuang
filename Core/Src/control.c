@@ -87,6 +87,12 @@ static float s_trk_kd    = CTRL_TRK_KD;        /* TD：角速度阻尼 */
 static float s_trk_maxw  = CTRL_TRK_MAX_W;     /* TW：转向速度上限 */
 static float s_trk_tol   = CTRL_TRK_TOL_DEG;   /* TT：停转容差（度）*/
 
+/* 定角转向（05）运行时可调参数：UK/UD/UW/UT */
+static float s_turn_kp   = CTRL_TURN_KP;
+static float s_turn_kd   = CTRL_TURN_KD;
+static float s_turn_maxw = CTRL_TURN_MAX_W;
+static float s_turn_tol  = CTRL_TURN_TOL_DEG;
+
 /* 速度环积分项（左右各一个）*/
 static float s_spd_i_l;
 static float s_spd_i_r;
@@ -419,6 +425,34 @@ static float ramp_down(float v)
 }
 
 
+void Control_SetTurnKp(float v)
+{
+    if (v < 0.0f) { v = 0.0f; }
+    if (v > 5.0f) { v = 5.0f; }
+    s_turn_kp = v;
+}
+
+void Control_SetTurnKd(float v)
+{
+    if (v < 0.0f) { v = 0.0f; }
+    if (v > 0.5f) { v = 0.5f; }
+    s_turn_kd = v;
+}
+
+void Control_SetTurnMaxW(float v)
+{
+    if (v < 1.0f)  { v = 1.0f; }
+    if (v > 20.0f) { v = 20.0f; }
+    s_turn_maxw = v;
+}
+
+void Control_SetTurnTol(float v)
+{
+    if (v < 0.5f)  { v = 0.5f; }
+    if (v > 10.0f) { v = 10.0f; }
+    s_turn_tol = v;
+}
+
 void Control_SetMoveDecel(float mmps2)
 {
     if (mmps2 < 200.0f)  { mmps2 = 200.0f; }
@@ -668,7 +702,12 @@ void Control_Update(void)
         g_dbg.turn_err = err;                 /* 供串口观察 */
         g_dbg.turn_tgt = s_turn_target;
 
-        if (fabsf(err) < CTRL_TURN_TOL_DEG)
+        /* 转过头（err 符号反了）就停，不再往回修正 —— 避免来回摆动 */
+        uint8_t passed = 0u;
+        if ((s_turn_target > 0.0f) && (err < 0.0f)) { passed = 1u; }
+        if ((s_turn_target < 0.0f) && (err > 0.0f)) { passed = 1u; }
+
+        if ((fabsf(err) < s_turn_tol) || (passed != 0u))
         {
             /* 到位：先刹车几拍把惯性吃掉，再回 TRACK */
             if (s_brake_cnt > 0u)
@@ -695,10 +734,10 @@ void Control_Update(void)
 
             /* PD：比例项 + 角速度阻尼（抑制过冲）*/
             float rate = CTRL_YAW_DIR * GYRO_GetWz();   /* 物理右转为正 */
-            w = (CTRL_TURN_KP * turn) - (CTRL_TURN_KD * rate);
+            w = (s_turn_kp * turn) - (s_turn_kd * rate);
 
-            if (w >  CTRL_TURN_MAX_W) { w =  CTRL_TURN_MAX_W; }
-            if (w < -CTRL_TURN_MAX_W) { w = -CTRL_TURN_MAX_W; }
+            if (w >  s_turn_maxw) { w =  s_turn_maxw; }
+            if (w < -s_turn_maxw) { w = -s_turn_maxw; }
 
             /* 正 = 右转 -> 左轮前进、右轮后退 */
             Control_SetWheelSpeed(w, -w);

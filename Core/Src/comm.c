@@ -460,6 +460,10 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *     TD<n>    追踪转向 KD ×1000           默认 40
  *     TW<n>    转向速度上限 ×10            默认 30
  *     TT<n>    停转容差（度）×10           默认 15
+ *     UK<n>    定角转向 KP ×1000          默认 900
+ *     UD<n>    定角转向 KD ×1000          默认 70
+ *     UW<n>    定角最大转向量 ×10         默认 140
+ *     UT<n>    定角到位容差（度）×10      默认 30
  *
  *   电机 / 调试：
  *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
@@ -643,6 +647,26 @@ static void comm_ascii_line(const char *s, uint8_t n)
     {
         Control_SetTrkTol((float)val / 10.0f);
         comm_echo("TT", val);
+    }
+    else if ((nm[0] == 'U') && (nm[1] == 'K'))
+    {
+        Control_SetTurnKp((float)val / 1000.0f);
+        comm_echo("UK", val);
+    }
+    else if ((nm[0] == 'U') && (nm[1] == 'D'))
+    {
+        Control_SetTurnKd((float)val / 1000.0f);
+        comm_echo("UD", val);
+    }
+    else if ((nm[0] == 'U') && (nm[1] == 'W'))
+    {
+        Control_SetTurnMaxW((float)val / 10.0f);
+        comm_echo("UW", val);
+    }
+    else if ((nm[0] == 'U') && (nm[1] == 'T'))
+    {
+        Control_SetTurnTol((float)val / 10.0f);
+        comm_echo("UT", val);
     }
     else if ((nm[0] == 'D') && (nm[1] == 'V'))
     {
