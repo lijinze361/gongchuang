@@ -469,6 +469,7 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *   电机 / 调试：
  *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
  *     G<n>     夹爪舵机角度 0~180（找机械限位；上位机发 03 后交还）
+ *     C<n>     相机俯角 0~80（0=水平，向下为正；上位机发 04 后交还）
  *     KR       把学到的起转值重置回按当前电压算的猜测值
  *     DV<n>    直行末段减速度 mm/s^2       默认 2000
  *     VA<n>    起步斜坡 ×10（单位/拍）      默认 8
@@ -584,6 +585,14 @@ static void comm_ascii_line(const char *s, uint8_t n)
             if (val > 180) { val = 180; }
             Control_SetGrabAngle((uint8_t)val);
             comm_echo("G", val);
+        }
+        else if (nm[0] == 'C')
+        {
+            /* C<deg>：相机俯角直接打到 0~80 度（0 = 水平，向下为正；上位机发 04 后交还）*/
+            if (val < 0)  { val = 0; }
+            if (val > 80) { val = 80; }
+            s_cam = (uint8_t)val;
+            comm_echo("C", val);
         }
         return;
     }
