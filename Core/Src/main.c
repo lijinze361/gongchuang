@@ -40,7 +40,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SRV_REPORT_MS   (100u)     /* 串口调试打印周期（100ms，10Hz）*/
+#define SRV_REPORT_MS   (500u)     /* 串口调试打印周期（500ms，2Hz）*/
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -297,7 +297,7 @@ int main(void)
       Comm_SendStart(1u);
     }
 
-    /* ===== 每 100ms 打印调试信息 ===== */
+    /* ===== 每 500ms 打印调试信息 ===== */
     if ((HAL_GetTick() - last_rep_ms) >= SRV_REPORT_MS)
     {
       char b[96];
@@ -305,22 +305,25 @@ int main(void)
 
       last_rep_ms = HAL_GetTick();
 
-      /* 编码器 + 航向：L/R 实测速度 mm/s，EL/ER 累计计数，M/T 直行进度 mm，Y 航向角，H 航向修正x10 */
+      /* 只留电机/轮子相关：
+         L/R   两轮实测速度 mm/s
+         CL/CR 两轮实际下发的 CCR（1050 = 100% 占空比）
+         EL/ER 两轮累计计数（判断编码器有没有动）
+         M/T   直行已走/目标 mm
+         B     差速闭环修正量（CCR），顶到 ±80 = 闭环用尽全力
+         P     1 = 当前走原地转档，0 = 直行档 */
 
-      n = sprintf(b, "L=%d R=%d EL=%ld ER=%ld M=%d T=%d Y=%d H=%d Rz=%d B=%d P=%u CL=%d CR=%d\r\n",
+      n = sprintf(b, "L=%d R=%d CL=%d CR=%d EL=%ld ER=%ld M=%d T=%d B=%d P=%u\r\n",
                   (int)g_dbg.spd_l,
                   (int)g_dbg.spd_r,
+                  (int)g_dbg.ccr_l,
+                  (int)g_dbg.ccr_r,
                   (long)g_dbg.total_l,
                   (long)g_dbg.total_r,
                   (int)g_dbg.move_done_mm,
                   (int)g_dbg.move_tgt_mm,
-                  (int)g_dbg.yaw,
-                  (int)g_dbg.hold_w,
-                  (int)g_dbg.wz10,
                   (int)g_dbg.bal_ccr,
-                  (unsigned)g_dbg.pivot,
-                  (int)g_dbg.ccr_l,
-                  (int)g_dbg.ccr_r);
+                  (unsigned)g_dbg.pivot);
       Comm_DebugPut(b, (uint16_t)n);
     }
 
