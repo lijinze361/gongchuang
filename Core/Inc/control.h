@@ -61,7 +61,8 @@ extern "C" {
 #define CTRL_MOVE_SPEED    (80)       /* 定距直行速度：80 约 92% 占空比，留 20 单位差速余量（满 duty 会打滑）*/
 #define CTRL_CM_TO_MM      (10.0f)    /* 协议单位：1 = 1cm -> 10mm */
 #define CTRL_MOVE_DECEL_MMPS2 (2000.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速（串口 DV 可改）*/
-#define CTRL_MOVE_BRAKE_DIV     (15.0f)   /* 短接制动：刹停距离 ≈ v/15 mm（实测标定：790->53mm，390->26mm）*/
+#define CTRL_MOVE_BRAKE_K1      (0.05f)      /* 短接制动刹停距离 = K1*v + K2*v^2（实测拟合）*/
+#define CTRL_MOVE_BRAKE_K2      (4.2e-5f)    /* 390mm/s -> 26mm，800mm/s -> 67mm */
 #define CTRL_MOVE_BRAKE_STOP_MMPS (40.0f)  /* 刹到这个速度就松输出 */
 #define CTRL_MOVE_BRAKE_MAX_TICKS (25u)    /* 最多刹 25 拍（500ms），防止死锁 */
 
@@ -90,9 +91,12 @@ extern "C" {
 
 /* ================= 舵机 CCR（已实测标定） ================= */
 /* 舵机 PWM: 500 .. 2500 对应 0..180 度（1us 一步）*/
-#define SERVO_CAM_CCR_0DEG    (1330u)   /* 指令 0 度（水平）*/ 
-#define SERVO_CAM_CCR_80DEG   (1950u)  /* 指令 80 度（向下最深，实测限位 1957，留 7us 余量）*/
+#define SERVO_CAM_CCR_0DEG    (1252u)   /* 指令 0 度 = 水平（整体平移 10 度后的新零点）*/ 
+#define SERVO_CAM_CCR_80DEG   (1872u)  /* 参考点：与 0 度一起构成 7.75us/度（80 度 = 87 度旧编号）*/
 
+/* 相机俯角量程映射：上位机指令 0~78 度 线性放大到 实际 0~84 度 */
+#define CTRL_CAM_IN_MAX       (78)     /* 上位机（香橙派）指令量程 */
+#define CTRL_CAM_OUT_MAX      (84)     /* 实际舵机角度量程（按比例放大）*/
 #define SERVO_GRAB_OPEN_CCR   (1022u)  /* 夹爪开：47 度（实测张开限位，1 度 = 11.1us）*/
 #define SERVO_GRAB_CLOSE_CCR  (555u)  /* 夹爪关紧（= 手动 G5，实测最紧位置）*/
 

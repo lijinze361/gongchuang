@@ -171,9 +171,24 @@ static void servo_update(void)
     {
         s_cam_last = cam;
 
-        /* 有符号插值：cam<0 时向下减，1 度 ≈ 7.75us；再钳到舵机安全脉宽 */
+        /* ① 量程映射：上位机 0~78 度 -> 实际 0~84 度（线性放大，四舍五入）*/
+        int32_t cam_act = (int32_t)cam;
+
+        if (cam_act > 0)
+        {
+            cam_act = ((cam_act * CTRL_CAM_OUT_MAX) + (CTRL_CAM_IN_MAX / 2)) / CTRL_CAM_IN_MAX;
+        }
+        else if (cam_act < 0)
+        {
+            cam_act = -((((-cam_act) * CTRL_CAM_OUT_MAX) + (CTRL_CAM_IN_MAX / 2)) / CTRL_CAM_IN_MAX);
+        }
+
+        if (cam_act > CTRL_CAM_OUT_MAX) { cam_act = CTRL_CAM_OUT_MAX; }   /* 不超过机械行程 */
+        if (cam_act < -20)              { cam_act = -20; }
+
+        /* ② 有符号插值：cam<0 时向下减，1 度 ≈ 7.75us；再钳到舵机安全脉宽 */
         int32_t ccr = (int32_t)SERVO_CAM_CCR_0DEG
-                    + ((int32_t)cam * ((int32_t)SERVO_CAM_CCR_80DEG - (int32_t)SERVO_CAM_CCR_0DEG)) / 80;
+                    + (cam_act * ((int32_t)SERVO_CAM_CCR_80DEG - (int32_t)SERVO_CAM_CCR_0DEG)) / 80;
 
         if (ccr < 500)  { ccr = 500; }
         if (ccr > 2500) { ccr = 2500; }
@@ -836,7 +851,9 @@ void Control_Update(void)
            到点再刹会多滚出去一段。这里按实测制动减速度预测刹停距离，进到这段就开刹。*/
         if ((s_move_braking == 0u) && (ad < at))
         {
-            float stop_mm = v_now / CTRL_MOVE_BRAKE_DIV;   /* 短接制动：刹停距离 ≈ v/15 */
+            /* 刹停距离实测拟合：低速接近线性，高速二次项变大
+               390mm/s -> 26mm（10cm 准），800mm/s -> 67mm（50cm 不冲过头）*/
+            float stop_mm = (v_now * CTRL_MOVE_BRAKE_K1) + (v_now * v_now * CTRL_MOVE_BRAKE_K2);
             float rem_mm  = (float)(at - ad) * ENCODER_MM_PER_COUNT;
 
             if (stop_mm < 2.0f) { stop_mm = 2.0f; }
