@@ -465,6 +465,9 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *     UD<n>    定角转向 KD ×1000          默认 70
  *     UW<n>    定角最大转向量 ×10         默认 140
  *     UT<n>    定角到位容差（度）×10      默认 30
+ *     MH<n>    直行航向保持 KP ×1000      默认 800
+ *     MD<n>    直行航向保持 KD ×1000      默认 50
+ *     MW<n>    航向修正上限 ×10           默认 80
  *
  *   电机 / 调试：
  *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
@@ -657,6 +660,21 @@ static void comm_ascii_line(const char *s, uint8_t n)
     {
         Control_SetTrkTol((float)val / 10.0f);
         comm_echo("TT", val);
+    }
+    else if ((nm[0] == 'M') && (nm[1] == 'H'))
+    {
+        Control_SetHoldKp((float)val / 1000.0f);
+        comm_echo("MH", val);
+    }
+    else if ((nm[0] == 'M') && (nm[1] == 'D'))
+    {
+        Control_SetHoldKd((float)val / 1000.0f);
+        comm_echo("MD", val);
+    }
+    else if ((nm[0] == 'M') && (nm[1] == 'W'))
+    {
+        Control_SetHoldMaxW((float)val / 10.0f);
+        comm_echo("MW", val);
     }
     else if ((nm[0] == 'U') && (nm[1] == 'K'))
     {

@@ -66,8 +66,9 @@ extern "C" {
 #define CTRL_MOVE_BRAKE_MAX_TICKS (25u)    /* 最多刹 25 拍（500ms），防止死锁 */
 
 /* 直行航向保持（陀螺仪）：直行时航向应不变，偏了用左右差速拉回来 */
-#define CTRL_MOVE_HOLD_KP      (0.15f)  /* 每度航向误差给多少转向单位（1 单位 ≈ 7.7mm/s）*/
-#define CTRL_MOVE_HOLD_MAXW    (5.0f)   /* 修正量上限（5 单位 ≈ 每轮 38mm/s 差速）*/
+#define CTRL_MOVE_HOLD_KP      (0.80f)  /* 每度航向误差给多少转向单位（MH 可调）*/
+#define CTRL_MOVE_HOLD_KD      (0.05f)  /* 角速度阻尼（度/秒 -> 单位），防高速甩头（MD 可调）*/
+#define CTRL_MOVE_HOLD_MAXW    (8.0f)   /* 修正量上限（MW 可调）*/
                                          /* 调小=减速更缓更远、不点头；调大=停得急、可能点头 */
 
 /* ================= 速度环（编码器闭环，消除左右轮速度差） ================= */
@@ -123,6 +124,7 @@ typedef struct
 
     int32_t  move_done_mm;/* 本次直行已走 mm（MOVE 期间有效）*/
     int32_t  move_tgt_mm; /* 本次直行目标 mm */
+    int16_t  hold_w;      /* 直行航向修正量 x10（H= 调试字段）*/
 
     uint16_t cam_ccr;     /* 相机舵机当前 CCR（us）*/
     uint16_t grab_ccr;    /* 夹爪舵机当前 CCR（us）*/
@@ -143,6 +145,11 @@ void Control_SetTurnKp(float v);
 void Control_SetTurnKd(float v);
 void Control_SetTurnMaxW(float v);
 void Control_SetTurnTol(float v);
+
+/* 直行航向保持（陀螺仪）*/
+void Control_SetHoldKp(float v);
+void Control_SetHoldKd(float v);
+void Control_SetHoldMaxW(float v);
 
 /* 串口 G<deg>：手动把夹爪舵机打到指定角度（0~180），用于找机械限位 */
 void Control_SetGrabAngle(uint8_t deg);

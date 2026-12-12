@@ -95,6 +95,11 @@ static float s_turn_kd   = CTRL_TURN_KD;
 static float s_turn_maxw = CTRL_TURN_MAX_W;
 static float s_turn_tol  = CTRL_TURN_TOL_DEG;
 
+/* 直行航向保持（MH/MD/MW 运行时调）*/
+static float s_hold_kp   = CTRL_MOVE_HOLD_KP;
+static float s_hold_kd   = CTRL_MOVE_HOLD_KD;
+static float s_hold_maxw = CTRL_MOVE_HOLD_MAXW;
+
 /* 速度环积分项（左右各一个）*/
 static float s_spd_i_l;
 static float s_spd_i_r;
@@ -129,6 +134,29 @@ static float wrap180(float a)
 static int32_t enc_avg(void)
 {
     return (Encoder_GetTotalL() + Encoder_GetTotalR()) / 2;
+}
+
+/* 把 (前进 sp, 转向 w) 混合成左右轮速。
+   直接写 sp+w / sp-w 会在满量程（100）时被 apply_deadzone 钳死，差速完全失效；
+   这里按比例缩放，保证 max(|左|,|右|) = |sp|，比值（也就是差速）保住。*/
+static void drive_mixed(float sp, float w)
+{
+    float l  = sp + w;
+    float r  = sp - w;
+    float mx = fabsf(sp);
+    float m  = fabsf(l);
+
+    if (fabsf(r) > m) { m = fabsf(r); }
+
+    if ((mx > 0.01f) && (m > mx))
+    {
+        float k = mx / m;
+
+        l *= k;
+        r *= k;
+    }
+
+    Control_SetWheelSpeed(l, r);
 }
 
 /* ============================================================
@@ -213,6 +241,8 @@ static void dbg_update(void)
     g_dbg.v       = s_v_out;
     g_dbg.w       = s_w_out;
     g_dbg.state   = (uint8_t)s_state;
+
+    g_dbg.hold_w  = (s_state == CTRL_MOVE) ? (int16_t)(s_w_out * 10.0f) : 0;
 
     g_dbg.spd_l   = Encoder_GetSpeedL();
     g_dbg.spd_r   = Encoder_GetSpeedR();
@@ -470,6 +500,27 @@ void Control_SetTurnTol(float v)
     if (v < 0.5f)  { v = 0.5f; }
     if (v > 10.0f) { v = 10.0f; }
     s_turn_tol = v;
+}
+
+void Control_SetHoldKp(float v)
+{
+    if (v < 0.0f) { v = 0.0f; }
+    if (v > 5.0f) { v = 5.0f; }
+    s_hold_kp = v;
+}
+
+void Control_SetHoldKd(float v)
+{
+    if (v < 0.0f) { v = 0.0f; }
+    if (v > 0.5f) { v = 0.5f; }
+    s_hold_kd = v;
+}
+
+void Control_SetHoldMaxW(float v)
+{
+    if (v < 0.5f)  { v = 0.5f; }
+    if (v > 20.0f) { v = 20.0f; }
+    s_hold_maxw = v;
 }
 
 void Control_SetMoveDecel(float mmps2)
@@ -833,12 +884,13 @@ void Control_Update(void)
             if (GYRO_IsOnline())
             {
                 float h_err = CTRL_YAW_DIR * wrap180(s_move_yaw0 - yaw_now);
-                float w_hold = CTRL_MOVE_HOLD_KP * h_err;
+                float rate  = CTRL_YAW_DIR * GYRO_GetWz();            /* 正 = 正在右转 */
+                float w_hold = (s_hold_kp * h_err) - (s_hold_kd * rate);
 
-                if (w_hold >  CTRL_MOVE_HOLD_MAXW) { w_hold =  CTRL_MOVE_HOLD_MAXW; }
-                if (w_hold < -CTRL_MOVE_HOLD_MAXW) { w_hold = -CTRL_MOVE_HOLD_MAXW; }
+                if (w_hold >  s_hold_maxw) { w_hold =  s_hold_maxw; }
+                if (w_hold < -s_hold_maxw) { w_hold = -s_hold_maxw; }
 
-                Control_SetWheelSpeed(sp + w_hold, sp - w_hold);
+                drive_mixed(sp, w_hold);      /* 满速时按比例缩放，差速才保得住 */
                 s_w_out = w_hold;
             }
             else
