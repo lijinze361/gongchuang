@@ -55,7 +55,7 @@ int16_t  Comm_GetXpx(void);         /* x 像素差 */
 int16_t  Comm_GetYpx(void);         /* y 像素差 */
 uint8_t  Comm_GetGrab(void);        /* 0=开 1=关 */
 uint32_t Comm_GetGrabSeq(void);     /* 收到 03 的次数（手动 G 命令据此交还控制权）*/
-uint8_t  Comm_GetCamAngle(void);    /* 0~80 */
+int16_t  Comm_GetCamAngle(void);    /* -20~80，负 = 抬头 */
 uint32_t Comm_GetLastRxMs(void);    /* 最后一个有效帧的时间戳 */
 uint32_t Comm_GetRxCount(void);     /* 累计收到的有效帧数（调试用）*/
 uint8_t  Comm_GetLastCmd(void);      /* 最近收到的命令字（调试用）*/

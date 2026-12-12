@@ -58,7 +58,7 @@ static float   s_v_ramp_step = CTRL_V_RAMP_STEP;      /* 起步斜坡（VA 命�
 static uint32_t s_move_last_ms;
 
 /* 舵机：只在值变化时写 CCR */
-static uint8_t  s_cam_last;
+static int16_t  s_cam_last;
 static uint8_t  s_grab_last;
 static uint32_t s_grab_ms;        /* 开始关夹爪的时刻 */
 static uint8_t  s_grab_relaxed;   /* 1 = 已停信号（舵机自由）*/
@@ -134,16 +134,21 @@ static int32_t enc_avg(void)
  * ============================================================ */
 static void servo_update(void)
 {
-    uint8_t cam  = Comm_GetCamAngle();
+    int16_t cam  = Comm_GetCamAngle();
     uint8_t grab = Comm_GetGrab();
 
     if (cam != s_cam_last)
     {
         s_cam_last = cam;
 
-        uint32_t ccr = (uint32_t)SERVO_CAM_CCR_0DEG
-                     + ((uint32_t)cam * ((uint32_t)SERVO_CAM_CCR_80DEG - (uint32_t)SERVO_CAM_CCR_0DEG)) / 80u;
-        __HAL_TIM_SET_COMPARE(&htim9, TIM_CHANNEL_1, ccr);
+        /* 有符号插值：cam<0 时向下减，1 度 ≈ 7.75us；再钳到舵机安全脉宽 */
+        int32_t ccr = (int32_t)SERVO_CAM_CCR_0DEG
+                    + ((int32_t)cam * ((int32_t)SERVO_CAM_CCR_80DEG - (int32_t)SERVO_CAM_CCR_0DEG)) / 80;
+
+        if (ccr < 500)  { ccr = 500; }
+        if (ccr > 2500) { ccr = 2500; }
+
+        __HAL_TIM_SET_COMPARE(&htim9, TIM_CHANNEL_1, (uint32_t)ccr);
         g_dbg.cam_ccr = (uint16_t)ccr;
     }
 
@@ -224,7 +229,7 @@ void Control_Init(void)
     s_state        = CTRL_IDLE;
     s_turn_active  = 0u;
     s_move_active  = 0u;
-    s_cam_last     = 0xFFu;
+    s_cam_last     = 0x7FFF;   /* 保证第一次一定写 CCR */
     s_grab_last    = 0xFFu;
     s_grab_relaxed = 0u;
     s_grab_ms      = 0u;

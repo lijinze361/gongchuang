@@ -97,7 +97,7 @@ typedef struct
     int16_t  x_px;        /* PC 发来的横向像素差 */
     int16_t  y_px;        /* PC 发来的纵向像素差 */
     uint8_t  grab;        /* 0 = 开，1 = 关 */
-    uint8_t  cam;         /* 0 ~ 80 度 */
+    int8_t   cam;         /* -20 ~ 80 度（负 = 抬头）*/
 
     float    v;           /* 实际前进分量 -100 ~ 100 */
     float    w;           /* 实际转向分量 */

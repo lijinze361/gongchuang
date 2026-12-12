@@ -65,7 +65,7 @@ static volatile int16_t  s_x_px;
 static volatile int16_t  s_y_px;
 static volatile uint8_t  s_grab;
 static volatile uint32_t s_grab_seq;      /* 每收到一次 03 就 +1：让手动的 G<deg> 交还控制权 */
-static volatile uint8_t  s_cam;
+static volatile int16_t  s_cam;     /* 相机俯角 -20 ~ 80 度（负 = 抬头）*/
 static volatile uint32_t s_last_rx_ms;
 
 /* ---------- 一次性事件 ---------- */
@@ -314,9 +314,9 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
         break;
 
     case CMD_CAM_ANGLE:
-        if (val < 0)       { s_cam = 0u; }
-        else if (val > 80) { s_cam = 80u; }
-        else               { s_cam = (uint8_t)val; }
+        if (val < -20)      { s_cam = -20; }   /* 负 = 抬头，最多 20 度（CCR 1175us）*/
+        else if (val > 80) { s_cam = 80; }
+        else               { s_cam = (int16_t)val; }
         break;
 
     case CMD_TURN_ANGLE:
@@ -469,7 +469,7 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *   电机 / 调试：
  *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
  *     G<n>     夹爪舵机角度 0~180（找机械限位；上位机发 03 后交还）
- *     C<n>     相机俯角 0~80（0=水平，向下为正；上位机发 04 后交还）
+ *     C<n>     相机俯角 -20~80（0=水平，负=抬头；上位机发 04 后交还）
  *     KR       把学到的起转值重置回按当前电压算的猜测值
  *     DV<n>    直行末段减速度 mm/s^2       默认 2000
  *     VA<n>    起步斜坡 ×10（单位/拍）      默认 8
@@ -588,10 +588,10 @@ static void comm_ascii_line(const char *s, uint8_t n)
         }
         else if (nm[0] == 'C')
         {
-            /* C<deg>：相机俯角直接打到 0~80 度（0 = 水平，向下为正；上位机发 04 后交还）*/
-            if (val < 0)  { val = 0; }
-            if (val > 80) { val = 80; }
-            s_cam = (uint8_t)val;
+            /* C<deg>：相机俯角 -20~80 度（0 = 水平，负 = 抬头；上位机发 04 后交还）*/
+            if (val < -20) { val = -20; }
+            if (val > 80)  { val = 80; }
+            s_cam = (int16_t)val;
             comm_echo("C", val);
         }
         return;
@@ -872,7 +872,7 @@ int16_t  Comm_GetXpx(void)        { return s_x_px; }
 int16_t  Comm_GetYpx(void)        { return s_y_px; }
 uint8_t  Comm_GetGrab(void)       { return s_grab; }
 uint32_t Comm_GetGrabSeq(void)    { return s_grab_seq; }
-uint8_t  Comm_GetCamAngle(void)   { return s_cam; }
+int16_t  Comm_GetCamAngle(void)   { return s_cam; }
 uint32_t Comm_GetLastRxMs(void)   { return s_last_rx_ms; }
 uint32_t Comm_GetRxCount(void)    { return s_rx_count; }
 uint8_t  Comm_GetLastCmd(void)    { return s_last_cmd; }
