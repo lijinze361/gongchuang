@@ -62,7 +62,7 @@ extern "C" {
 #define CTRL_CM_TO_MM      (10.0f)    /* 协议单位：1 = 1cm -> 10mm */
 #define CTRL_MOVE_DECEL_MMPS2 (2000.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速（串口 DV 可改）*/
 #define CTRL_MOVE_BRAKE_K1      (0.05f)      /* 短接制动刹停距离 = K1*v + K2*v^2（实测拟合）*/
-#define CTRL_MOVE_BRAKE_K2      (4.2e-5f)    /* 390mm/s -> 26mm，800mm/s -> 67mm */
+#define CTRL_MOVE_BRAKE_K2      (4.7e-5f)    /* 390mm/s -> 26mm，800mm/s -> 71mm（标定改小 10%，二次项同步放大）*/
 #define CTRL_MOVE_BRAKE_STOP_MMPS (40.0f)  /* 刹到这个速度就松输出 */
 #define CTRL_MOVE_BRAKE_MAX_TICKS (25u)    /* 最多刹 25 拍（500ms），防止死锁 */
 

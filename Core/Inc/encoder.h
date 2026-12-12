@@ -32,9 +32,14 @@ extern "C" {
 
 /* 标定系数：地面直行一段已知距离后反算，1.0 = 未标定
  * 实测 mm/count ÷ 理论 mm/count = 这个系数
- * 2026-12-12 标定：命令 07 50cm，编码器计 4264.5 counts、尺子量约 570mm
- *   mm/count = 570 / 4264.5 = 0.13365，理论 0.14025  ->  0.9530 */
-#define ENCODER_CALIB            0.9530f
+ *
+ * 2026-12-12 手推 105cm 标定（无打滑）：7868.5 counts -> 0.13344 mm/count
+ *   几何系数 = 0.13344 / 0.14025 = 0.952  （轮径 65mm / 1456 counts 都对）
+ *
+ * 但电机驱动时轮子打滑：命令 50cm 编码器记 506mm、尺子只有 450mm（打滑 ~11%）
+ *   所以最终系数再乘 0.9 做打滑补偿：0.952 x 0.90 = 0.856
+ *   如果以后换了轮子/地面，按实测重新反算：calib = 实测mm/(counts x 0.14025) */
+#define ENCODER_CALIB            0.8560f
 
 #define ENCODER_MM_PER_COUNT     (ENCODER_WHEEL_CIRC_MM / ENCODER_COUNTS_PER_REV * ENCODER_CALIB)
 
