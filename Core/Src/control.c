@@ -216,6 +216,18 @@ static void dbg_update(void)
     g_dbg.spd_r   = Encoder_GetSpeedR();
     g_dbg.total_l = Encoder_GetTotalL();
     g_dbg.total_r = Encoder_GetTotalR();
+
+    /* 直行进度：走 encoder 平均值，方便对着实际尺子看 */
+    if (s_move_active != 0u)
+    {
+        g_dbg.move_done_mm = (int32_t)((float)(enc_avg() - s_move_start) * ENCODER_MM_PER_COUNT);
+        g_dbg.move_tgt_mm  = (int32_t)((float)s_move_target * ENCODER_MM_PER_COUNT);
+    }
+    else
+    {
+        g_dbg.move_done_mm = 0;
+        g_dbg.move_tgt_mm  = 0;
+    }
     g_dbg.yaw     = GYRO_GetYaw();
 
     g_dbg.rx_cnt  = Comm_GetRxCount();

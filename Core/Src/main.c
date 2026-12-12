@@ -300,31 +300,20 @@ int main(void)
     /* ===== 每 100ms 打印调试信息 ===== */
     if ((HAL_GetTick() - last_rep_ms) >= SRV_REPORT_MS)
     {
-      char b[176];
+      char b[96];
       int  n;
 
       last_rep_ms = HAL_GetTick();
 
-      float kx, ky;
-      Control_GetKp(&kx, &ky);
+      /* 只留编码器相关：L/R 实测速度 mm/s，EL/ER 累计计数，M 本次直行已走 mm，T 目标 mm */
 
-      n = sprintf(b, "st=%u I1=%d I2=%d V=%d W=%d TL=%d TR=%d L=%d R=%d kx=%d ky=%d kk=%u Vb=%d d=%u ue=%lu td=%lu\r\n",
-                  (unsigned)g_dbg.state,
-                  (int)g_dbg.y_px,                 /* I1: 前后误差 px */
-                  (int)g_dbg.x_px,                 /* I2: 转向误差 px */
-                  (int)(g_dbg.v * 10.0f),          /* V : 前进分量 x10 */
-                  (int)(g_dbg.w * 10.0f),          /* W : 转向分量 x10 */
-                  (int)g_dbg.tgt_l,                /* TL: 左轮目标 mm/s */
-                  (int)g_dbg.tgt_r,                /* TR: 右轮目标 mm/s */
-                  (int)g_dbg.spd_l,                /* L : 左轮实测 mm/s */
-                  (int)g_dbg.spd_r,                /* R : 右轮实测 mm/s */
-                  (int)(kx * 1000.0f),             /* kx x1000 */
-                  (int)(ky * 1000.0f),             /* ky x1000 */
-                  (unsigned)Motor_GetKickPct(),    /* kk: 学到的起转占空比 % */
-                  (int)(Motor_GetVbat() * 10.0f),  /* Vb: 电池电压 x10 */
-                  (unsigned)Motor_GetTestDuty(),   /* d : D 测试占空比（正常 0）*/
-                  (unsigned long)Comm_GetUartErr(), /* ue: 串口错误次数 */
-                  (unsigned long)Comm_GetTxDrop()); /* td: 发送缓冲满丢弃字节数 */
+      n = sprintf(b, "L=%d R=%d EL=%ld ER=%ld M=%d T=%d\r\n",
+                  (int)g_dbg.spd_l,
+                  (int)g_dbg.spd_r,
+                  (long)g_dbg.total_l,
+                  (long)g_dbg.total_r,
+                  (int)g_dbg.move_done_mm,
+                  (int)g_dbg.move_tgt_mm);
       Comm_DebugPut(b, (uint16_t)n);
     }
 

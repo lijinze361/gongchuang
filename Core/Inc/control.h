@@ -114,6 +114,9 @@ typedef struct
     float    turn_err;    /* 定角转向的剩余误差（度），只在 st=2 时有效 */
     float    turn_tgt;    /* 定角转向的目标航向（度）*/
 
+    int32_t  move_done_mm;/* 本次直行已走 mm（MOVE 期间有效）*/
+    int32_t  move_tgt_mm; /* 本次直行目标 mm */
+
     uint16_t cam_ccr;     /* 相机舵机当前 CCR（us）*/
     uint16_t grab_ccr;    /* 夹爪舵机当前 CCR（us）*/
 
