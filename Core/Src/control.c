@@ -45,6 +45,7 @@ static int32_t s_move_start;
 static int32_t s_move_target;
 static uint8_t s_move_active;
 static uint8_t s_move_braking;      /* 1 = 已经进入末段刹车（锁定，不回头再加速）*/
+static float   s_move_yaw0;        /* 直行起点航向（陀螺仪保持用）*/
 
 /* 一次性动作的安全计时（TURN / MOVE 兜底）*/
 static uint32_t s_oneshot_ms;      /* 进入 TURN / MOVE 的时刻 */
@@ -631,6 +632,7 @@ void Control_Update(void)
         s_move_target = (int32_t)(((float)tmp * CTRL_CM_TO_MM) / ENCODER_MM_PER_COUNT);
         move_set_limits();                           /* 按距离决定巡航速度与起步斜坡 */
         s_move_start  = enc_avg();
+        s_move_yaw0   = GYRO_GetYaw();               /* 记住直行起点航向 */
         s_move_braking = 0u;                         /* 取消末段刹车锁 */
         s_brake_cnt   = CTRL_MOVE_BRAKE_MAX_TICKS;   /* 刹车最多用这么久 */
         s_state       = CTRL_MOVE;
@@ -826,9 +828,26 @@ void Control_Update(void)
             }
 
             sp = ramp_v(sp, s_move_ramp);   /* 加速斜坡（减速立即跟随）*/
-            Control_SetWheelSpeed(sp, sp);
+
+            /* 陀螺仪定角：直行期间航向不该变，偏了多少就差分修多少（正 = 往右修）*/
+            if (GYRO_IsOnline())
+            {
+                float h_err = CTRL_YAW_DIR * wrap180(s_move_yaw0 - yaw_now);
+                float w_hold = CTRL_MOVE_HOLD_KP * h_err;
+
+                if (w_hold >  CTRL_MOVE_HOLD_MAXW) { w_hold =  CTRL_MOVE_HOLD_MAXW; }
+                if (w_hold < -CTRL_MOVE_HOLD_MAXW) { w_hold = -CTRL_MOVE_HOLD_MAXW; }
+
+                Control_SetWheelSpeed(sp + w_hold, sp - w_hold);
+                s_w_out = w_hold;
+            }
+            else
+            {
+                Control_SetWheelSpeed(sp, sp);
+                s_w_out = 0.0f;
+            }
+
             s_v_out = sp;
-            s_w_out = 0.0f;
         }
         break;
     }

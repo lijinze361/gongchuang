@@ -39,6 +39,16 @@
 #define MOTOR_KICK_MMPS     15.0f  /* 实测速度低于它就认为轮子没转，踢一脚 */
 #define MOTOR_KICK_STEP      8    /* 踹了还没动就加大 8 CCR（约 0.76% 占空比）*/
 #define MOTOR_KICK_MAX     800    /* 学习上限（76% 占空比），防止无限加大 */
+
+/* 起步柔和：下发 CCR 每拍最多涨/降多少（20ms 一拍）
+ *   1050 / 60 = 17 拍 ≈ 350ms 从 0 到满；降得比升快得多，不影响刹车（刹车走 Motor_Brake）*/
+#define MOTOR_SLEW_UP      120
+#define MOTOR_SLEW_DOWN    200
+
+/* 左右平衡：用两轮测速差做积分修正（左加右减），抑制跑偏
+ *   KI 单位 CCR/(mm/s·拍)，MAX 是修正上限（150 ≈ 14% 占空比）*/
+#define MOTOR_BAL_KI       0.30f
+#define MOTOR_BAL_MAX      150
 #define MOTOR_STALL_TICKS   15u   /* 连续 15 拍（300ms）没转才加大一档，避免换向时误加 */
 #define MOTOR_DZ_RATIO      (MOTOR_DZ_VOLT / MOTOR_KICK_VOLT)   /* 6.67/6.95 = 0.96 */
 
@@ -135,7 +145,7 @@ static WheelAdj s_adj_r;
  *   学到的值只往上长：电池只会掉压，掉压就需要更大的占空比。
  *   开机用 MOTOR_VBAT_NOM 做初始猜测，填偏了最多多踹两脚。
  *   电池电压 = MOTOR_KICK_VOLT * MOTOR_DUTY_MAX / 学到的值（见 Motor_GetVbat）*/
-static int16_t wheel_out(int16_t cmd, float meas, WheelAdj *a)
+static int16_t wheel_out(int16_t cmd, float meas, WheelAdj *a, int16_t kick_use)
 {
     if (cmd == 0)
     {
@@ -152,11 +162,11 @@ static int16_t wheel_out(int16_t cmd, float meas, WheelAdj *a)
             a->kick = (int16_t)(a->kick + MOTOR_KICK_STEP);
         }
 
-        return (cmd > 0) ? a->kick : (int16_t)(-a->kick);
+        return (cmd > 0) ? kick_use : (int16_t)(-kick_use);
     }
 
     a->stall = 0u;                    /* 转起来了，记住学到的起转值 */
-    return apply_deadzone(cmd, deadzone_ccr(a->kick));
+    return apply_deadzone(cmd, deadzone_ccr(kick_use));
 }
 
 void Motor_Init(void)
@@ -172,12 +182,74 @@ void Motor_Init(void)
     Motor_Stop();   /* 上电保持停止，避免松开复位就窜出去 */
 }
 
+/* 上一拍实际下发的 CCR（带符号），用于上升/下降速率限幅 */
+static int16_t s_out_l;
+static int16_t s_out_r;
+static float   s_bal;          /* 左右平衡修正量（CCR，左加右减）*/
+
+/* 让 CCR 平滑地靠近目标：升得慢（起步柔和），降得快（不拖）*/
+static int16_t slew_ccr(int16_t cur, int16_t want)
+{
+    int16_t diff;
+
+    if ((cur != 0) && (want != 0) && ((cur > 0) != (want > 0)))
+    {
+        return 0;                   /* 换向：先归零再反向 */
+    }
+
+    diff = (int16_t)(want - cur);
+
+    if (diff >  MOTOR_SLEW_UP)   { diff =  MOTOR_SLEW_UP; }
+    if (diff < -MOTOR_SLEW_DOWN) { diff = -MOTOR_SLEW_DOWN; }
+
+    return (int16_t)(cur + diff);
+}
+
 void Motor_Set(int16_t left, int16_t right)
 {
-    motor_drive(LEFT_FWD_CH,  LEFT_REV_CH,
-                wheel_out(left,  Encoder_GetSpeedL(), &s_adj_l));
-    motor_drive(RIGHT_FWD_CH, RIGHT_REV_CH,
-                wheel_out(right, Encoder_GetSpeedR(), &s_adj_r));
+    /* 两轮共用一个起转值（取大的）：各学各的会让起步速度不一样 -> 车头甩一下 */
+    int16_t kick = (s_adj_l.kick > s_adj_r.kick) ? s_adj_l.kick : s_adj_r.kick;
+    int16_t want_l;
+    int16_t want_r;
+    int16_t new_l;
+    int16_t new_r;
+
+    want_l = wheel_out(left,  Encoder_GetSpeedL(), &s_adj_l, kick);
+    want_r = wheel_out(right, Encoder_GetSpeedR(), &s_adj_r, kick);
+
+    /* 左右平衡：只在"两轮给的量完全一样"（直行）时生效。
+       转向 / 陀螺仪航向修正本来就要求两轮不等，这时候做平衡会把修正抵消掉；
+       不平的时候就冻结积分，学到的偏置留着下次直行继续用。*/
+    if ((left == right) && (left != 0))
+    {
+        float err = Encoder_GetSpeedR() - Encoder_GetSpeedL();   /* >0: 左慢右快 */
+
+        s_bal += MOTOR_BAL_KI * err;
+
+        if (s_bal >  (float)MOTOR_BAL_MAX) { s_bal =  (float)MOTOR_BAL_MAX; }
+        if (s_bal < -(float)MOTOR_BAL_MAX) { s_bal = -(float)MOTOR_BAL_MAX; }
+
+        want_l = (int16_t)(want_l + (int16_t)s_bal);
+        want_r = (int16_t)(want_r - (int16_t)s_bal);
+    }
+
+    if (want_l >  MOTOR_DUTY_MAX) { want_l =  MOTOR_DUTY_MAX; }
+    if (want_l < -MOTOR_DUTY_MAX) { want_l = -MOTOR_DUTY_MAX; }
+    if (want_r >  MOTOR_DUTY_MAX) { want_r =  MOTOR_DUTY_MAX; }
+    if (want_r < -MOTOR_DUTY_MAX) { want_r = -MOTOR_DUTY_MAX; }
+
+    new_l = slew_ccr(s_out_l, want_l);
+    new_r = slew_ccr(s_out_r, want_r);
+
+    /* 输出还在爬坡（被限幅）时不算堵转，否则起转值会被越学越大 */
+    if (new_l != want_l) { s_adj_l.stall = 0u; }
+    if (new_r != want_r) { s_adj_r.stall = 0u; }
+
+    s_out_l = new_l;
+    s_out_r = new_r;
+
+    motor_drive(LEFT_FWD_CH,  LEFT_REV_CH,  new_l);
+    motor_drive(RIGHT_FWD_CH, RIGHT_REV_CH, new_r);
 }
 
 void Motor_Stop(void)
@@ -191,6 +263,11 @@ void Motor_Brake(void)
     __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, MOTOR_DUTY_MAX);
     __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, MOTOR_DUTY_MAX);
     __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4, MOTOR_DUTY_MAX);
+
+    /* 刹车是直接写寄存器的，斜坡状态要一起归零，否则下一拍 Motor_Stop 会先"补"一段旧占空比 */
+    s_out_l = 0;
+    s_out_r = 0;
+    s_bal   = 0.0f;
 }
 
 int16_t Motor_GetPwm(int16_t speed)
@@ -256,4 +333,7 @@ void Motor_TestUpdate(void)
     ccr = (int16_t)(((uint16_t)s_test_pct * (uint16_t)MOTOR_DUTY_MAX) / 100u);
     motor_drive(LEFT_FWD_CH,  LEFT_REV_CH,  ccr);
     motor_drive(RIGHT_FWD_CH, RIGHT_REV_CH, ccr);
+
+    s_out_l = ccr;                  /* 同步斜坡状态，退出测试时不会先跳一下 */
+    s_out_r = ccr;
 }

@@ -64,6 +64,10 @@ extern "C" {
 #define CTRL_MOVE_BRAKE_MMPS2   (4800.0f) /* Motor_Brake 短接制动的实测减速度（650->266mm/s 用 80ms）*/
 #define CTRL_MOVE_BRAKE_STOP_MMPS (40.0f)  /* 刹到这个速度就松输出 */
 #define CTRL_MOVE_BRAKE_MAX_TICKS (25u)    /* 最多刹 25 拍（500ms），防止死锁 */
+
+/* 直行航向保持（陀螺仪）：直行时航向应不变，偏了用左右差速拉回来 */
+#define CTRL_MOVE_HOLD_KP      (0.15f)  /* 每度航向误差给多少转向单位（1 单位 ≈ 7.7mm/s）*/
+#define CTRL_MOVE_HOLD_MAXW    (5.0f)   /* 修正量上限（5 单位 ≈ 每轮 38mm/s 差速）*/
                                          /* 调小=减速更缓更远、不点头；调大=停得急、可能点头 */
 
 /* ================= 速度环（编码器闭环，消除左右轮速度差） ================= */
