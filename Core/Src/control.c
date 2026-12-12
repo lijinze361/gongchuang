@@ -50,7 +50,8 @@ static float   s_move_yaw0;        /* 直行起点航向（陀螺仪保持用）
 /* 一次性动作的安全计时（TURN / MOVE 兜底）*/
 static uint32_t s_oneshot_ms;      /* 进入 TURN / MOVE 的时刻 */
 static uint32_t s_oneshot_limit_ms;/* 本次动作的时间上限（大角度转向按命令加长）*/
-static int32_t  s_move_last_enc;   /* MOVE 堵转检测用 */
+static int32_t  s_move_last_l;     /* MOVE 堵转检测：左轮计数 */
+static int32_t  s_move_last_r;     /* MOVE 堵转检测：右轮计数 */
 
 /* 直行参数（DV / VA 命令可调）*/
 static float   s_move_speed = (float)CTRL_MOVE_SPEED;   /* 本次直行巡航速度（单位）*/
@@ -713,7 +714,8 @@ void Control_Update(void)
 
         s_oneshot_ms       = HAL_GetTick();
         s_oneshot_limit_ms = CTRL_ONESHOT_TIMEOUT_MS;
-        s_move_last_enc = enc_avg();
+        s_move_last_l   = Encoder_GetTotalL();
+        s_move_last_r   = Encoder_GetTotalR();
         s_move_last_ms  = HAL_GetTick();
     }
     else if ((s_turn_active == 0u) && Comm_TakeTurnAngle(&tmp))
@@ -751,16 +753,20 @@ void Control_Update(void)
 
         if (s_state == CTRL_MOVE)
         {
-            int32_t e = enc_avg();
+            int32_t el = Encoder_GetTotalL();
+            int32_t er = Encoder_GetTotalR();
 
-            if (e != s_move_last_enc)
+            /* 两轮分别看：用平均值时，只要有一轮在转就永远发现不了另一轮卡死，
+               会变成\"原地打转十几秒\"（左轮线松时就是这样）。*/
+            if ((el != s_move_last_l) && (er != s_move_last_r))
             {
-                s_move_last_enc = e;
-                s_move_last_ms  = HAL_GetTick();
+                s_move_last_l  = el;
+                s_move_last_r  = er;
+                s_move_last_ms = HAL_GetTick();
             }
             else if ((HAL_GetTick() - s_move_last_ms) > CTRL_MOVE_STALL_MS)
             {
-                abort = 1u;                              /* 编码器不涨：堵转 / 编码器坏 */
+                abort = 1u;                              /* 有一轮编码器不涨：堵转 / 线松 / 驱动器坏 */
             }
         }
 

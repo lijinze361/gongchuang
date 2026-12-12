@@ -39,6 +39,7 @@ int16_t Motor_GetPwm(int16_t speed);
 
 /* 调试用：直接给原始占空比（0~100%），绕开死区补偿和斩波。0 = 退出测试。*/
 void    Motor_TestDuty(uint8_t pct);
+void    Motor_TestWheel(uint8_t side, uint8_t pct);   /* side: 0=左轮 1=右轮；单轮排查用 */
 uint8_t Motor_GetTestDuty(void);
 /* 调试：当前学到的起转占空比 0~100%（自适应结果）*/
 uint8_t Motor_GetKickPct(void);

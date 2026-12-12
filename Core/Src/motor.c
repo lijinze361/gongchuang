@@ -341,7 +341,8 @@ int16_t Motor_GetPwm(int16_t speed)
  *   串口发 D0  -> 退出测试，恢复正常控制
  *   Motor_TestUpdate() 由 TIM2 的 20ms 中断调用（替代 Control_Update）
  * ============================================================ */
-static volatile uint8_t s_test_pct = 0u;   /* 0 = 不在测试模式 */
+static volatile uint8_t s_test_pct  = 0u;   /* 0 = 不在测试模式 */
+static volatile uint8_t s_test_mask = 3u;   /* bit0 = 左轮，bit1 = 右轮（单轮排查用）*/
 
 /* 调试：当前学到的起转占空比（0~100%，取两轮较大值）*/
 uint8_t Motor_GetKickPct(void)
@@ -374,9 +375,18 @@ void Motor_ResetKick(void)
 void Motor_TestDuty(uint8_t pct)
 {
     if (pct > 100u) { pct = 100u; }
-    s_test_pct = pct;
+    s_test_mask = 3u;               /* D 命令：两轮一起 */
+    s_test_pct  = pct;
     /* D0 时这里不直接写 PWM：本函数可能在串口中断里被调用，
        下一个 20ms 控制节拍会走正常状态机，自然把输出接管回来。*/
+}
+
+void Motor_TestWheel(uint8_t side, uint8_t pct)
+{
+    if (pct > 100u) { pct = 100u; }
+
+    s_test_mask = (uint8_t)(((side == 0u) ? 1u : 2u));   /* 0=左轮 1=右轮 */
+    s_test_pct  = pct;
 }
 
 uint8_t Motor_GetTestDuty(void)
@@ -391,9 +401,11 @@ void Motor_TestUpdate(void)
     if (s_test_pct == 0u) { return; }
 
     ccr = (int16_t)(((uint16_t)s_test_pct * (uint16_t)MOTOR_DUTY_MAX) / 100u);
-    motor_drive(LEFT_FWD_CH,  LEFT_REV_CH,  ccr);
-    motor_drive(RIGHT_FWD_CH, RIGHT_REV_CH, ccr);
 
-    s_out_l = ccr;                  /* 同步斜坡状态，退出测试时不会先跳一下 */
-    s_out_r = ccr;
+    /* 按 mask 决定给哪一侧：排查\"某个轮子不转\"时只驱动它 */
+    s_out_l = ((s_test_mask & 1u) != 0u) ? ccr : 0;
+    s_out_r = ((s_test_mask & 2u) != 0u) ? ccr : 0;
+
+    motor_drive(LEFT_FWD_CH,  LEFT_REV_CH,  s_out_l);
+    motor_drive(RIGHT_FWD_CH, RIGHT_REV_CH, s_out_r);   /* 同步斜坡状态，退出测试时不会先跳一下 */
 }

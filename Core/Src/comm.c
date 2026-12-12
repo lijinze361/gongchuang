@@ -480,6 +480,8 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *
  *   电机 / 调试：
  *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
+ *     DL<n>    只驱动左轮占空比 0~100（排查单轮不转）
+ *     DR<n>    只驱动右轮占空比 0~100
  *     G<n>     夹爪舵机角度 0~180（找机械限位；上位机发 03 后交还）
  *     C<n>     相机俯角 -20~100（0=水平，负=抬头；上位机发 04 后交还）
  *     KR       把学到的起转值重置回按当前电压算的猜测值
@@ -704,6 +706,22 @@ static void comm_ascii_line(const char *s, uint8_t n)
     {
         Control_SetTurnTol((float)val / 10.0f);
         comm_echo("UT", val);
+    }
+    else if ((nm[0] == 'D') && (nm[1] == 'L'))
+    {
+        /* DL<n>：只驱动左轮 n% 占空比（排查单轮不转）*/
+        if (val < 0)   { val = 0; }
+        if (val > 100) { val = 100; }
+        Motor_TestWheel(0u, (uint8_t)val);
+        comm_echo("DL", val);
+    }
+    else if ((nm[0] == 'D') && (nm[1] == 'R'))
+    {
+        /* DR<n>：只驱动右轮 n% 占空比 */
+        if (val < 0)   { val = 0; }
+        if (val > 100) { val = 100; }
+        Motor_TestWheel(1u, (uint8_t)val);
+        comm_echo("DR", val);
     }
     else if ((nm[0] == 'D') && (nm[1] == 'V'))
     {
