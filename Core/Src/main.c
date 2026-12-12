@@ -40,7 +40,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SRV_REPORT_MS   (500u)     /* 串口调试打印周期（500ms）*/
+#define SRV_REPORT_MS   (100u)     /* 串口调试打印周期（100ms，10Hz）*/
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -297,7 +297,7 @@ int main(void)
       Comm_SendStart(1u);
     }
 
-    /* ===== 每 500ms 打印调试信息 ===== */
+    /* ===== 每 100ms 打印调试信息 ===== */
     if ((HAL_GetTick() - last_rep_ms) >= SRV_REPORT_MS)
     {
       char b[176];
