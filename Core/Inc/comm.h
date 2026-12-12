@@ -35,6 +35,7 @@ extern "C" {
 /* 0x00 就是上位机 Feedback.START：按键发 00,1 启动任务，开机发 00,2 复位。*/
 #define FB_START          0x00u   /* 启动/复位：1=启动任务，2=复位 */
 #define FB_ANGLE          0x01u   /* 绝对角度 0~360，逆时针增大，50Hz 上报 */
+#define FB_RESET          0x02u   /* 单片机复位通报：数据位 0 -> 让上位机也复位任务（新约定）*/
 #define FB_STRAIGHT_DONE  0x07u   /* 定距直行完成，数据位填 0 */
 
 
@@ -92,6 +93,7 @@ bool Comm_TakeStop(void);          /* 收到过 08 停车：读后自动清除 *
 /* ---------- 上行发送 ---------- */
 /* 只置标志，由 Comm_SendTask 在主循环里真正发出 */
 void Comm_SendStart(uint8_t v);              /* 1 = 启动任务，2 = 复位 */
+void Comm_SendReset(void);                   /* 单片机复位通报：连发几次 0x02,0（兼容旧 0x00,2）*/
 
 /* 立即入队发送（非阻塞，DMA 后台完成）*/
 void Comm_SendAngle(uint16_t deg);           /* 绝对角度 0~360 */

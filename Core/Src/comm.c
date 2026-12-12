@@ -92,6 +92,13 @@ static volatile uint8_t  s_start_pending;   /* START 待发 */
 static volatile uint8_t  s_start_val;       /* START 的值：1=启动，2=复位 */
 static volatile uint8_t  s_start_wait_pc;   /* 1 = 等 PC 发第一帧后再发 START */
 
+/* 开机复位通报：等 PC 开口后连发几次（新约定 0x02,0 + 旧约定 0x00,2）*/
+#define COMM_RESET_BURST   3u
+#define COMM_RESET_GAP     300u
+static uint8_t   s_reset_arm;      /* 1 = 已上电，等 PC 开口再发 */
+static uint8_t   s_reset_left;     /* 还剩几帧 */
+static uint32_t  s_reset_ms;
+
 /* ============================================================
  * 发送：环形缓冲 + DMA
  *   任何上下文（含中断）都只往 ring 里拷字节，真正的发送由 DMA 后台完成，
@@ -348,6 +355,12 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
     }
 
     s_start_wait_pc = 0u;           /* PC 已经开口，欠它的 START 可以发了 */
+
+    if (s_reset_arm != 0u)          /* 第一次收到 PC 帧：开始发复位通报 */
+    {
+        s_reset_arm = 0u;
+        Comm_SendReset();
+    }
     s_last_cmd   = cmd;
 
     /* 入队，供主循环打到调试口（LG0 可关闭，视觉帧率高时省带宽）*/
@@ -784,11 +797,12 @@ void Comm_Init(void)
     s_move_cm_new     = 0u;
     s_rx_count        = 0u;
 
-    /* 上电复位通报：先挂起，等 PC 发第一帧后再发 00,2 */
+    /* 上电复位通报：先挂起，等 PC 发第一帧后再连发 0x02,0（旧版上位机认 0x00,2）*/
     s_sdone_pending   = 0u;
-    s_start_val       = 2u;
-    s_start_pending   = 1u;
+    s_start_pending   = 0u;
     s_start_wait_pc   = 1u;
+    s_reset_arm       = 1u;
+    s_reset_left      = 0u;
 
     /* 两路都开接收：命令可以从 USART2 或 USART3 任意一路进来 */
     HAL_UARTEx_ReceiveToIdle_DMA(&huart2, s_rx_buf,  sizeof(s_rx_buf));
@@ -874,6 +888,15 @@ void Comm_SendTask(void)
 
         if (do_sd != 0u) { comm_send_frame(FB_STRAIGHT_DONE, 0); }
         if (do_st != 0u) { comm_send_frame(FB_START, (int16_t)sv); }
+    }
+
+    /* 2b) 开机复位通报：0x02,0（新约定，让上位机复位任务）+ 0x00,2（兼容旧版），发几次防丢 */
+    if ((s_reset_left > 0u) && ((HAL_GetTick() - s_reset_ms) >= COMM_RESET_GAP))
+    {
+        s_reset_ms = HAL_GetTick();
+        s_reset_left--;
+        comm_send_frame(FB_RESET, 0);
+        comm_send_frame(FB_START, 2);
     }
 
     /* 3) 推动 DMA 发送（不在任何地方阻塞等发完）*/
@@ -964,6 +987,13 @@ void Comm_SendStart(uint8_t v)
     s_start_val     = v;
     s_start_pending = 1u;
     s_start_wait_pc = 0u;
+}
+
+void Comm_SendReset(void)
+{
+    /* 只置计数，由 Comm_SendTask 在主循环里发；第一帧立即发出 */
+    s_reset_left = (uint8_t)COMM_RESET_BURST;
+    s_reset_ms   = HAL_GetTick() - COMM_RESET_GAP;
 }
 
 void Comm_QueueStraightDone(void)

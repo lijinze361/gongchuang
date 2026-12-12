@@ -67,6 +67,7 @@ static uint8_t  s_grab_relaxed;   /* 1 = 已停信号（舵机自由）*/
 static volatile uint16_t s_grab_manual;     /* 串口 G<deg> 指定的夹爪 CCR */
 static volatile uint8_t  s_grab_manual_en;  /* 1 = 手动角度优先，上位机发 03 后交还 */
 static volatile uint32_t s_grab_seq_seen;  /* 进入手动模式时看到的 03 计数 */
+static uint32_t          s_grab_auto_seq;   /* 自动模式已执行的 03 计数：关闭状态下再发关闭也要再夹一次 */
 
 /* 视觉追踪增益（运行时可改）*/
 static float s_kp_x = CTRL_KP_X;
@@ -76,7 +77,7 @@ static float s_kp_y = CTRL_KP_Y;
 static uint8_t s_yaw_zeroed;
 
 /* 视觉 -> 陀螺仪闭环转向（运行时可串口调整）*/
-static float    s_trk_yaw_tgt;      /* 目标航向角（每次收到视觉帧时更新）*/      /* 目标航向角（每次收到视觉帧时更新）*/
+static float    s_trk_yaw_tgt;      /* 目标航向角（每次收到视觉帧时更新）*/
 static uint32_t s_trk_rx_cnt;       /* 上一帧的接收计数，用来判断有没有新的视觉帧 */
 static uint8_t  s_trk_tgt_ok;       /* 1 = 已经拿到过视觉帧 */
 static CtrlState s_prev_state;      /* 上一拍的状态，用来检测"刚进入 TRACK" */
@@ -212,12 +213,16 @@ static void servo_update(void)
         }
     }
 
-    if (grab != s_grab_last)
+    /* 每收到一帧 03 都重新执行一次动作：
+       关闭状态下再发关闭 = 再紧一次（先松劲的舵机重新给满扭矩，能把物块吃得更深），
+       所以用序号判断，不能只看 grab 的值有没有变。*/
+    if ((grab != s_grab_last) || (Comm_GetGrabSeq() != s_grab_auto_seq))
     {
         uint32_t gccr;
 
-        s_grab_last    = grab;
-        s_grab_relaxed = 0u;
+        s_grab_auto_seq = Comm_GetGrabSeq();
+        s_grab_last     = grab;
+        s_grab_relaxed  = 0u;
 
         if (grab != 0u)
         {
