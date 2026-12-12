@@ -157,13 +157,8 @@ static int16_t wheel_out(int16_t cmd, float meas, WheelAdj *a, int16_t kick_use)
 
     if ((meas < MOTOR_KICK_MMPS) && (meas > -MOTOR_KICK_MMPS))
     {
-        /* 轮子没转：至少要给"指令本身对应的占空比"，不够再用学到的起转值补。
-           以前这里只给 kick（例：命令 80 应该给 960，却只给 640），
-           结果"大指令反而起不来"，要等 kick 每 300ms 加 8 慢慢学上去（十几秒）。*/
-        int16_t normal = apply_deadzone(cmd, deadzone_ccr(kick_use));
-        int16_t mag    = (normal < 0) ? (int16_t)(-normal) : normal;
-        int16_t out    = (kick_use > mag) ? kick_use : mag;
-
+        /* 轮子没转：用学到的起转值踹一脚（这是 10:46 那份实测数据对应的原逻辑）
+           转起来以后走下面 apply_deadzone 的正常映射；300ms 还不动就 +8 继续学。*/
         if (a->stall < 255u) { (a->stall)++; }
 
         if ((a->stall > MOTOR_STALL_TICKS) && (a->kick < MOTOR_KICK_MAX))
@@ -171,7 +166,7 @@ static int16_t wheel_out(int16_t cmd, float meas, WheelAdj *a, int16_t kick_use)
             a->kick = (int16_t)(a->kick + MOTOR_KICK_STEP);
         }
 
-        return (cmd > 0) ? out : (int16_t)(-out);
+        return (cmd > 0) ? kick_use : (int16_t)(-kick_use);
     }
 
     a->stall = 0u;                    /* 转起来了，记住学到的起转值 */
@@ -202,16 +197,25 @@ static uint8_t s_pivot;         /* 1 = 本次输出走的是"原地转"档（调
 static int16_t slew_ccr(int16_t cur, int16_t want, int16_t up)
 {
     int16_t diff;
+    int16_t lim;
+    int16_t ac;
+    int16_t aw;
 
     if ((cur != 0) && (want != 0) && ((cur > 0) != (want > 0)))
     {
         return 0;                   /* 换向：先归零再反向 */
     }
 
+    /* 按"占空比绝对值变大/变小"判断加速还是减速：
+       直接看带符号差值会让"反转起步"被按减速限幅、"反转减速"被按起步限幅。*/
+    ac  = (cur  < 0) ? (int16_t)(-cur)  : cur;
+    aw  = (want < 0) ? (int16_t)(-want) : want;
+    lim = (aw > ac) ? up : (int16_t)MOTOR_SLEW_DOWN;
+
     diff = (int16_t)(want - cur);
 
-    if (diff >  up)              { diff =  up; }
-    if (diff < -MOTOR_SLEW_DOWN) { diff = -MOTOR_SLEW_DOWN; }
+    if (diff >  lim) { diff =  lim; }
+    if (diff < -lim) { diff = -lim; }
 
     return (int16_t)(cur + diff);
 }
@@ -303,6 +307,7 @@ void Motor_Set(int16_t left, int16_t right)
     if (new_r != want_r) { s_adj_r.stall = 0u; }
 
     s_pivot = pivot;
+    s_out_l = new_l;
     s_out_r = new_r;
 
     motor_drive(LEFT_FWD_CH,  LEFT_REV_CH,  new_l);
@@ -311,7 +316,16 @@ void Motor_Set(int16_t left, int16_t right)
 
 void Motor_Stop(void)
 {
-    Motor_Set(0, 0);
+    /* 立即断输出：超时/堵转分支只调用一次，若走斜坡还会残留驱动力。
+       正常减速走 Control_SetWheelSpeed 的斜坡，不受影响。*/
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0u);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_2, 0u);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_3, 0u);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4, 0u);
+
+    s_out_l = 0;
+    s_out_r = 0;
+    s_bal   = 0.0f;
 }
 
 void Motor_Brake(void)

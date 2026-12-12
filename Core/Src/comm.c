@@ -75,6 +75,7 @@ static volatile int16_t  s_turn_angle;
 static volatile uint8_t  s_move_cm_new;
 static volatile int16_t  s_move_cm;
 static volatile int16_t  s_step_cm;     /* A 命令：转完之后还要走的厘米数 */
+static volatile uint16_t s_report_ms = 500u;   /* 调试行周期（RP 命令可改，50~2000ms）*/
 
 /* ---------- 上行待发事件 ---------- */
 static volatile uint32_t s_rx_count;
@@ -481,6 +482,7 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *
  *   电机 / 调试：
  *     A<deg>,<cm>  一步动作：先转 deg 度（正=顺时针），转完再直行 cm 厘米
+ *     RP<n>    调试行周期 ms（50~2000）    默认 500
  *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
  *     DL<n>    只驱动左轮占空比 0~100（排查单轮不转）
  *     DR<n>    只驱动右轮占空比 0~100
@@ -693,6 +695,14 @@ static void comm_ascii_line(const char *s, uint8_t n)
     {
         Control_SetTrkTol((float)val / 10.0f);
         comm_echo("TT", val);
+    }
+    else if ((nm[0] == 'R') && (nm[1] == 'P'))
+    {
+        /* RP<n>：调试行周期 ms，50~2000 */
+        if (val < 50)   { val = 50; }
+        if (val > 2000) { val = 2000; }
+        s_report_ms = (uint16_t)val;
+        comm_echo("RP", val);
     }
     else if ((nm[0] == 'M') && (nm[1] == 'H'))
     {
@@ -951,6 +961,7 @@ int16_t  Comm_GetYpx(void)        { return s_y_px; }
 uint8_t  Comm_GetGrab(void)       { return s_grab; }
 uint32_t Comm_GetGrabSeq(void)    { return s_grab_seq; }
 int16_t  Comm_GetCamAngle(void)   { return s_cam; }
+uint16_t Comm_GetReportMs(void)   { return s_report_ms; }
 uint32_t Comm_GetLastRxMs(void)   { return s_last_rx_ms; }
 uint32_t Comm_GetRxCount(void)    { return s_rx_count; }
 uint8_t  Comm_GetLastCmd(void)    { return s_last_cmd; }

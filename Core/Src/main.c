@@ -40,7 +40,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define SRV_REPORT_MS   (500u)     /* 串口调试打印周期（500ms，2Hz）*/
+#define SRV_REPORT_MS   (500u)     /* 调试行默认周期；运行时用串口 RP<n> 改（init 里写进 Comm）*/
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -297,10 +297,10 @@ int main(void)
       Comm_SendStart(1u);
     }
 
-    /* ===== 每 500ms 打印调试信息 ===== */
-    if ((HAL_GetTick() - last_rep_ms) >= SRV_REPORT_MS)
+    /* ===== 定时打印调试信息（周期由串口 RP<n> 控制，默认 500ms）===== */
+    if ((HAL_GetTick() - last_rep_ms) >= Comm_GetReportMs())
     {
-      char b[96];
+      char b[128];
       int  n;
 
       last_rep_ms = HAL_GetTick();
@@ -313,7 +313,7 @@ int main(void)
          B     差速闭环修正量（CCR），顶到 ±80 = 闭环用尽全力
          P     1 = 当前走原地转档，0 = 直行档 */
 
-      n = sprintf(b, "L=%d R=%d CL=%d CR=%d EL=%ld ER=%ld M=%d T=%d B=%d P=%u\r\n",
+      n = sprintf(b, "L=%d R=%d CL=%d CR=%d EL=%ld ER=%ld M=%d T=%d B=%d P=%u Y=%d Rz=%d\r\n",
                   (int)g_dbg.spd_l,
                   (int)g_dbg.spd_r,
                   (int)g_dbg.ccr_l,
@@ -323,7 +323,9 @@ int main(void)
                   (int)g_dbg.move_done_mm,
                   (int)g_dbg.move_tgt_mm,
                   (int)g_dbg.bal_ccr,
-                  (unsigned)g_dbg.pivot);
+                  (unsigned)g_dbg.pivot,
+                  (int)g_dbg.yaw,
+                  (int)g_dbg.wz10);
       Comm_DebugPut(b, (uint16_t)n);
     }
 
