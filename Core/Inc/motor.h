@@ -29,6 +29,9 @@ void Motor_Stop(void);
 void Motor_Brake(void);
 
 /* 调试用：把逻辑速度换算成实际输出的 PWM 值（0~100，已含死区补偿）*/
+/* 差速闭环当前的修正量（CCR，调试用）*/
+int16_t Motor_GetBal(void);
+
 int16_t Motor_GetPwm(int16_t speed);
 
 /* 调试用：直接给原始占空比（0~100%），绕开死区补偿和斩波。0 = 退出测试。*/

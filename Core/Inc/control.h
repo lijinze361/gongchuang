@@ -125,7 +125,8 @@ typedef struct
     int32_t  move_done_mm;/* 本次直行已走 mm（MOVE 期间有效）*/
     int32_t  move_tgt_mm; /* 本次直行目标 mm */
     int16_t  hold_w;      /* 直行航向修正量 x10（H= 调试字段）*/
-    int16_t  wz10;        /* 角速度 x10（R= 调试字段，度/秒）*/
+    int16_t  wz10;        /* 角速度 x10（Rz= 调试字段，度/秒）*/
+    int16_t  bal_ccr;     /* 差速闭环修正量（CCR，B= 调试字段）*/
 
     uint16_t cam_ccr;     /* 相机舵机当前 CCR（us）*/
     uint16_t grab_ccr;    /* 夹爪舵机当前 CCR（us）*/

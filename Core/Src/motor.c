@@ -7,6 +7,7 @@
 #include "motor.h"
 #include "tim.h"
 #include "encoder.h"   /* Encoder_GetSpeedL / Encoder_GetSpeedR（起转踢一脚要用）*/
+#include <math.h>     /* fabsf：差速闭环用 */
 
 /* ============================================================
  * 方向定义 —— 实测结论，换电机 / 换线时只改这里
@@ -185,7 +186,8 @@ void Motor_Init(void)
 /* 上一拍实际下发的 CCR（带符号），用于上升/下降速率限幅 */
 static int16_t s_out_l;
 static int16_t s_out_r;
-static float   s_bal;          /* 左右平衡修正量（CCR，左加右减）*/
+static float   s_bal;          /* 差速闭环修正量（CCR，左加右减）*/
+static float   s_scale = 7.0f;  /* 自适应比例：mm/s per 单位（中高速段慢慢学）*/
 
 /* 让 CCR 平滑地靠近目标：升得慢（起步柔和），降得快（不拖）*/
 static int16_t slew_ccr(int16_t cur, int16_t want)
@@ -217,20 +219,44 @@ void Motor_Set(int16_t left, int16_t right)
     want_l = wheel_out(left,  Encoder_GetSpeedL(), &s_adj_l, kick);
     want_r = wheel_out(right, Encoder_GetSpeedR(), &s_adj_r, kick);
 
-    /* 左右平衡：只在"两轮给的量完全一样"（直行）时生效。
-       转向 / 陀螺仪航向修正本来就要求两轮不等，这时候做平衡会把修正抵消掉；
-       不平的时候就冻结积分，学到的偏置留着下次直行继续用。*/
-    if ((left == right) && (left != 0))
+    /* ===== 差速速度闭环 =====
+       把实测的"左右速度差"锁到"指令差速"上：
+         - 指令相等（直行）   -> 目标差 0，两轮速度被拉平（打滑 / 电机差异全修掉）
+         - 指令不等（转向/航向修正）-> 按指令比例保持差速，只修额外的打滑偏差
+       比例 s_scale = 平均实测速度 / 平均指令，自适应（不同占空比下斜率不同）。*/
+    if ((left != 0) && (right != 0) && ((left > 0) == (right > 0)))
     {
-        float err = Encoder_GetSpeedR() - Encoder_GetSpeedL();   /* >0: 左慢右快 */
+        float avg_cmd = 0.5f * ((float)left + (float)right);
+        float avg_spd = 0.5f * (Encoder_GetSpeedL() + Encoder_GetSpeedR());
 
-        s_bal += MOTOR_BAL_KI * err;
+        /* 中高速段才采信比例，低速（起步/打滑）噪声大 */
+        if ((fabsf(avg_spd) > 120.0f) && (fabsf(avg_cmd) > 5.0f))
+        {
+            float k = avg_spd / avg_cmd;
 
-        if (s_bal >  (float)MOTOR_BAL_MAX) { s_bal =  (float)MOTOR_BAL_MAX; }
-        if (s_bal < -(float)MOTOR_BAL_MAX) { s_bal = -(float)MOTOR_BAL_MAX; }
+            if (k < 1.0f)  { k = 1.0f; }
+            if (k > 20.0f) { k = 20.0f; }
 
-        want_l = (int16_t)(want_l + (int16_t)s_bal);
-        want_r = (int16_t)(want_r - (int16_t)s_bal);
+            s_scale = (0.9f * s_scale) + (0.1f * k);
+        }
+
+        {
+            float exp_diff = s_scale * (float)((int32_t)right - (int32_t)left);
+            float act_diff = Encoder_GetSpeedR() - Encoder_GetSpeedL();
+            float err      = act_diff - exp_diff;        /* >0: 右轮比期望快 */
+
+            s_bal += MOTOR_BAL_KI * err;
+
+            if (s_bal >  (float)MOTOR_BAL_MAX) { s_bal =  (float)MOTOR_BAL_MAX; }
+            if (s_bal < -(float)MOTOR_BAL_MAX) { s_bal = -(float)MOTOR_BAL_MAX; }
+
+            want_l = (int16_t)(want_l + (int16_t)s_bal);
+            want_r = (int16_t)(want_r - (int16_t)s_bal);
+        }
+    }
+    else
+    {
+        s_bal = 0.0f;                                /* 原地转 / 停止：不做差速闭环 */
     }
 
     if (want_l >  MOTOR_DUTY_MAX) { want_l =  MOTOR_DUTY_MAX; }
@@ -268,6 +294,11 @@ void Motor_Brake(void)
     s_out_l = 0;
     s_out_r = 0;
     s_bal   = 0.0f;
+}
+
+int16_t Motor_GetBal(void)
+{
+    return (int16_t)s_bal;
 }
 
 int16_t Motor_GetPwm(int16_t speed)
