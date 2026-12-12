@@ -44,6 +44,7 @@ static uint8_t s_brake_cnt;         /* 到位后剩余刹车拍数 */
 static int32_t s_move_start;
 static int32_t s_move_target;
 static uint8_t s_move_active;
+static uint8_t s_move_braking;      /* 1 = 已经进入末段刹车（锁定，不回头再加速）*/
 
 /* 一次性动作的安全计时（TURN / MOVE 兜底）*/
 static uint32_t s_oneshot_ms;      /* 进入 TURN / MOVE 的时刻 */
@@ -630,7 +631,8 @@ void Control_Update(void)
         s_move_target = (int32_t)(((float)tmp * CTRL_CM_TO_MM) / ENCODER_MM_PER_COUNT);
         move_set_limits();                           /* 按距离决定巡航速度与起步斜坡 */
         s_move_start  = enc_avg();
-        s_brake_cnt   = CTRL_TURN_BRAKE_TICKS;       /* 到位先刹车 */
+        s_move_braking = 0u;                         /* 取消末段刹车锁 */
+        s_brake_cnt   = CTRL_MOVE_BRAKE_MAX_TICKS;   /* 刹车最多用这么久 */
         s_state       = CTRL_MOVE;
 
         s_oneshot_ms       = HAL_GetTick();
@@ -771,13 +773,24 @@ void Control_Update(void)
         int32_t ad   = (done < 0) ? -done : done;
         int32_t at   = (s_move_target < 0) ? -s_move_target : s_move_target;
 
-        if (ad >= at)
+        float v_now = fabsf(Encoder_GetSpeedL());
+        float v_r   = fabsf(Encoder_GetSpeedR());
+        if (v_r > v_now) { v_now = v_r; }
+
+        /* 提前刹车：驱动是开口环（duty 直给），低速跟不上 v=sqrt(2as) 的限速曲线，
+           到点再刹会多滚出去一段。这里按实测制动减速度预测刹停距离，进到这段就开刹。*/
+        if ((s_move_braking == 0u) && (ad < at))
         {
-            /* 到点：如果减速曲线已经把它降到低速，就直接松输出（不点头）；
-             * 只有还在高速（曲线没跟上）才刹几拍兜底。*/
-            if ((s_brake_cnt > 0u) &&
-                ((fabsf(Encoder_GetSpeedL()) > 300.0f) ||
-                 (fabsf(Encoder_GetSpeedR()) > 300.0f)))
+            float stop_mm = (v_now * v_now) / (2.0f * CTRL_MOVE_BRAKE_MMPS2);
+            float rem_mm  = (float)(at - ad) * ENCODER_MM_PER_COUNT;
+
+            if (rem_mm <= stop_mm) { s_move_braking = 1u; }
+        }
+
+        if ((s_move_braking != 0u) || (ad >= at))
+        {
+            /* 刹到低速才松输出：只刹几拍然后自由滑行会多走 5~10cm */
+            if ((s_brake_cnt > 0u) && (v_now > CTRL_MOVE_BRAKE_STOP_MMPS))
             {
                 s_brake_cnt--;
                 Motor_Brake();
@@ -786,9 +799,13 @@ void Control_Update(void)
             {
                 Motor_Stop();
                 Comm_QueueStraightDone();      /* 通知上位机：定距直行完成 */
-                s_move_active = 0u;
-                s_state       = CTRL_TRACK;
+                s_move_active  = 0u;
+                s_move_braking = 0u;
+                s_state        = CTRL_TRACK;
             }
+
+            s_v_out = 0.0f;
+            s_w_out = 0.0f;
         }
         else
         {

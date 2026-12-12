@@ -31,8 +31,10 @@ extern "C" {
 #define ENCODER_WHEEL_CIRC_MM    (3.14159265f * ENCODER_WHEEL_DIAM_MM)         /* 204.2 mm */
 
 /* 标定系数：地面直行一段已知距离后反算，1.0 = 未标定
- * 实测 mm/count ÷ 理论 mm/count = 这个系数 */
-#define ENCODER_CALIB            1.0000f
+ * 实测 mm/count ÷ 理论 mm/count = 这个系数
+ * 2026-12-12 标定：命令 07 50cm，编码器计 4264.5 counts、尺子量约 570mm
+ *   mm/count = 570 / 4264.5 = 0.13365，理论 0.14025  ->  0.9530 */
+#define ENCODER_CALIB            0.9530f
 
 #define ENCODER_MM_PER_COUNT     (ENCODER_WHEEL_CIRC_MM / ENCODER_COUNTS_PER_REV * ENCODER_CALIB)
 

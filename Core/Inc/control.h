@@ -61,6 +61,9 @@ extern "C" {
 #define CTRL_MOVE_SPEED    (100)      /* 定距直行速度：逻辑 100 = 1750mm/s 目标，速度环饱和 -> 实际满速 */
 #define CTRL_CM_TO_MM      (10.0f)    /* 协议单位：1 = 1cm -> 10mm */
 #define CTRL_MOVE_DECEL_MMPS2 (2000.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速（串口 DV 可改）*/
+#define CTRL_MOVE_BRAKE_MMPS2   (4800.0f) /* Motor_Brake 短接制动的实测减速度（650->266mm/s 用 80ms）*/
+#define CTRL_MOVE_BRAKE_STOP_MMPS (40.0f)  /* 刹到这个速度就松输出 */
+#define CTRL_MOVE_BRAKE_MAX_TICKS (25u)    /* 最多刹 25 拍（500ms），防止死锁 */
                                          /* 调小=减速更缓更远、不点头；调大=停得急、可能点头 */
 
 /* ================= 速度环（编码器闭环，消除左右轮速度差） ================= */
