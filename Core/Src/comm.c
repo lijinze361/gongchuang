@@ -860,7 +860,17 @@ void Comm_SendTask(void)
         comm_ascii_line(tmp, n);
     }
 
-    /* 2) 待发的上行帧（标志由 TIM2 中断置位，读-清必须在临界区里）*/
+    /* 2a) 开机复位通报：0x02,0（新约定，让上位机复位任务）+ 0x00,2（兼容旧版），发几次防丢。
+       放在 START 之前：万一同一拍两者都待发，上位机是先清场再启动，而不是反过来。*/
+    if ((s_reset_left > 0u) && ((HAL_GetTick() - s_reset_ms) >= COMM_RESET_GAP))
+    {
+        s_reset_ms = HAL_GetTick();
+        s_reset_left--;
+        comm_send_frame(FB_RESET, 0);
+        comm_send_frame(FB_START, 2);
+    }
+
+    /* 2b) 待发的上行帧（标志由 TIM2 中断置位，读-清必须在临界区里）*/
     {
         uint32_t pm    = __get_PRIMASK();
         uint8_t  do_sd = 0u;
@@ -885,14 +895,6 @@ void Comm_SendTask(void)
         if (do_st != 0u) { comm_send_frame(FB_START, (int16_t)sv); }
     }
 
-    /* 2b) 开机复位通报：0x02,0（新约定，让上位机复位任务）+ 0x00,2（兼容旧版），发几次防丢 */
-    if ((s_reset_left > 0u) && ((HAL_GetTick() - s_reset_ms) >= COMM_RESET_GAP))
-    {
-        s_reset_ms = HAL_GetTick();
-        s_reset_left--;
-        comm_send_frame(FB_RESET, 0);
-        comm_send_frame(FB_START, 2);
-    }
 
     /* 3) 推动 DMA 发送（不在任何地方阻塞等发完）*/
     Comm_Flush();

@@ -307,7 +307,7 @@ int main(void)
 
       /* 编码器 + 航向：L/R 实测速度 mm/s，EL/ER 累计计数，M/T 直行进度 mm，Y 航向角，H 航向修正x10 */
 
-      n = sprintf(b, "L=%d R=%d EL=%ld ER=%ld M=%d T=%d Y=%d H=%d Rz=%d B=%d\r\n",
+      n = sprintf(b, "L=%d R=%d EL=%ld ER=%ld M=%d T=%d Y=%d H=%d Rz=%d B=%d P=%u\r\n",
                   (int)g_dbg.spd_l,
                   (int)g_dbg.spd_r,
                   (long)g_dbg.total_l,
@@ -317,7 +317,8 @@ int main(void)
                   (int)g_dbg.yaw,
                   (int)g_dbg.hold_w,
                   (int)g_dbg.wz10,
-                  (int)g_dbg.bal_ccr);
+                  (int)g_dbg.bal_ccr,
+                  (unsigned)g_dbg.pivot);
       Comm_DebugPut(b, (uint16_t)n);
     }
 

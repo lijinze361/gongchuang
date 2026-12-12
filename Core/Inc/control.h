@@ -133,6 +133,7 @@ typedef struct
     int16_t  hold_w;      /* 直行航向修正量 x10（H= 调试字段）*/
     int16_t  wz10;        /* 角速度 x10（Rz= 调试字段，度/秒）*/
     int16_t  bal_ccr;     /* 差速闭环修正量（CCR，B= 调试字段）*/
+    uint8_t  pivot;       /* 1 = 当前走原地转档（P= 调试字段）*/
 
     uint16_t cam_ccr;     /* 相机舵机当前 CCR（us）*/
     uint16_t grab_ccr;    /* 夹爪舵机当前 CCR（us）*/

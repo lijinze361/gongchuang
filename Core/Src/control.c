@@ -265,6 +265,7 @@ static void dbg_update(void)
     g_dbg.hold_w  = (s_state == CTRL_MOVE) ? (int16_t)(s_w_out * 10.0f) : 0;
     g_dbg.wz10    = (int16_t)(GYRO_GetWz() * 10.0f);
     g_dbg.bal_ccr = Motor_GetBal();
+    g_dbg.pivot   = Motor_IsPivot();
 
     g_dbg.spd_l   = Encoder_GetSpeedL();
     g_dbg.spd_r   = Encoder_GetSpeedR();

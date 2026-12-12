@@ -43,7 +43,8 @@
 
 /* 起步柔和：下发 CCR 每拍最多涨/降多少（20ms 一拍）
  *   1050 / 60 = 17 拍 ≈ 350ms 从 0 到满；降得比升快得多，不影响刹车（刹车走 Motor_Brake）*/
-#define MOTOR_SLEW_UP       60
+#define MOTOR_SLEW_UP       60       /* 同向（直行）：柔和起步，防打滑 */
+#define MOTOR_SLEW_UP_TURN 400       /* 反向（原地转）：几乎不过滤，别把转向拖慢 */
 #define MOTOR_SLEW_DOWN    200
 
 /* 左右平衡：用两轮测速差做积分修正（左加右减），抑制跑偏
@@ -188,9 +189,10 @@ static int16_t s_out_l;
 static int16_t s_out_r;
 static float   s_bal;          /* 差速闭环修正量（CCR，左加右减）*/
 static float   s_scale = 7.0f;  /* 自适应比例：mm/s per 单位（中高速段慢慢学）*/
+static uint8_t s_pivot;         /* 1 = 本次输出走的是"原地转"档（调试 P= 用）*/
 
 /* 让 CCR 平滑地靠近目标：升得慢（起步柔和），降得快（不拖）*/
-static int16_t slew_ccr(int16_t cur, int16_t want)
+static int16_t slew_ccr(int16_t cur, int16_t want, int16_t up)
 {
     int16_t diff;
 
@@ -201,7 +203,7 @@ static int16_t slew_ccr(int16_t cur, int16_t want)
 
     diff = (int16_t)(want - cur);
 
-    if (diff >  MOTOR_SLEW_UP)   { diff =  MOTOR_SLEW_UP; }
+    if (diff >  up)              { diff =  up; }
     if (diff < -MOTOR_SLEW_DOWN) { diff = -MOTOR_SLEW_DOWN; }
 
     return (int16_t)(cur + diff);
@@ -209,15 +211,37 @@ static int16_t slew_ccr(int16_t cur, int16_t want)
 
 void Motor_Set(int16_t left, int16_t right)
 {
-    /* 两轮共用一个起转值（取大的）：各学各的会让起步速度不一样 -> 车头甩一下 */
-    int16_t kick = (s_adj_l.kick > s_adj_r.kick) ? s_adj_l.kick : s_adj_r.kick;
+    /* 同向（直行）vs 反向（原地转）要区别对待：
+       - 同向：两轮共用一个起转值（取大的），起步才对称；斜坡用柔档防打滑；
+       - 反向：各用各的起转值（用大的会过驱其中一侧，原地转起步就歪），斜坡用快档，
+               否则 0->600 CCR 要 200ms，转向起步发木、减速滞后 -> 转过头。*/
+    /* 只有"两轮都在给量且方向相反"才走原地转档；一侧为 0（边走边转）按直行档处理 */
+    int16_t kick_l;
+    int16_t kick_r;
+    int16_t up;
     int16_t want_l;
     int16_t want_r;
     int16_t new_l;
     int16_t new_r;
+    uint8_t pivot = (uint8_t)(((left != 0) && (right != 0) && ((left > 0) != (right > 0))) ? 1u : 0u);
 
-    want_l = wheel_out(left,  Encoder_GetSpeedL(), &s_adj_l, kick);
-    want_r = wheel_out(right, Encoder_GetSpeedR(), &s_adj_r, kick);
+    if (pivot == 0u)              /* 直行档 */
+    {
+        int16_t kick = (s_adj_l.kick > s_adj_r.kick) ? s_adj_l.kick : s_adj_r.kick;
+
+        kick_l = kick;
+        kick_r = kick;
+        up     = MOTOR_SLEW_UP;
+    }
+    else
+    {
+        kick_l = s_adj_l.kick;
+        kick_r = s_adj_r.kick;
+        up     = MOTOR_SLEW_UP_TURN;
+    }
+
+    want_l = wheel_out(left,  Encoder_GetSpeedL(), &s_adj_l, kick_l);
+    want_r = wheel_out(right, Encoder_GetSpeedR(), &s_adj_r, kick_r);
 
     /* ===== 差速速度闭环 =====
        把实测的"左右速度差"锁到"指令差速"上：
@@ -264,14 +288,14 @@ void Motor_Set(int16_t left, int16_t right)
     if (want_r >  MOTOR_DUTY_MAX) { want_r =  MOTOR_DUTY_MAX; }
     if (want_r < -MOTOR_DUTY_MAX) { want_r = -MOTOR_DUTY_MAX; }
 
-    new_l = slew_ccr(s_out_l, want_l);
-    new_r = slew_ccr(s_out_r, want_r);
+    new_l = slew_ccr(s_out_l, want_l, up);
+    new_r = slew_ccr(s_out_r, want_r, up);
 
     /* 输出还在爬坡（被限幅）时不算堵转，否则起转值会被越学越大 */
     if (new_l != want_l) { s_adj_l.stall = 0u; }
     if (new_r != want_r) { s_adj_r.stall = 0u; }
 
-    s_out_l = new_l;
+    s_pivot = pivot;
     s_out_r = new_r;
 
     motor_drive(LEFT_FWD_CH,  LEFT_REV_CH,  new_l);
@@ -294,6 +318,11 @@ void Motor_Brake(void)
     s_out_l = 0;
     s_out_r = 0;
     s_bal   = 0.0f;
+}
+
+uint8_t Motor_IsPivot(void)
+{
+    return s_pivot;
 }
 
 int16_t Motor_GetBal(void)
