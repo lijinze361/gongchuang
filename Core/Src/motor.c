@@ -48,8 +48,8 @@
 
 /* 左右平衡：用两轮测速差做积分修正（左加右减），抑制跑偏
  *   KI 单位 CCR/(mm/s·拍)，MAX 是修正上限（150 ≈ 14% 占空比）*/
-#define MOTOR_BAL_KI       0.30f
-#define MOTOR_BAL_MAX      150
+#define MOTOR_BAL_KI       0.08f     /* 环路增益 = KI x (2 x 0.85mm/s per CCR) ≈ 0.14；超过 0.25 会 5Hz 自激 */
+#define MOTOR_BAL_MAX      80       /* 修正上限：太大就变成 bang-bang，车身会来回晃 */
 #define MOTOR_STALL_TICKS   15u   /* 连续 15 拍（300ms）没转才加大一档，避免换向时误加 */
 #define MOTOR_DZ_RATIO      (MOTOR_DZ_VOLT / MOTOR_KICK_VOLT)   /* 6.67/6.95 = 0.96 */
 
@@ -235,9 +235,9 @@ void Motor_Set(int16_t left, int16_t right)
             float k = avg_spd / avg_cmd;
 
             if (k < 1.0f)  { k = 1.0f; }
-            if (k > 20.0f) { k = 20.0f; }
+            if (k > 12.0f) { k = 12.0f; }
 
-            s_scale = (0.9f * s_scale) + (0.1f * k);
+            s_scale = (0.98f * s_scale) + (0.02f * k);   /* 慢学：瞬态时不要被噪声带偏 */
         }
 
         {
