@@ -92,10 +92,11 @@ static volatile uint8_t  s_start_pending;   /* START 待发 */
 static volatile uint8_t  s_start_val;       /* START 的值：1=启动，2=复位 */
 static volatile uint8_t  s_start_wait_pc;   /* 1 = 等 PC 发第一帧后再发 START */
 
-/* 开机复位通报：等 PC 开口后连发几次（新约定 0x02,0 + 旧约定 0x00,2）*/
-#define COMM_RESET_BURST   3u
+/* 开机复位通报：上电后立刻连发几次（新约定 0x02,0 + 旧约定 0x00,2）
+ * 不能等"PC 先开口"：独立比赛模式上位机在任务开始前是静默的，
+ * 等它开口就会变成"按键启动 -> 上位机开始发帧 -> 我们立刻发复位"，把刚起来的任务打掉。 */
+#define COMM_RESET_BURST   5u
 #define COMM_RESET_GAP     300u
-static uint8_t   s_reset_arm;      /* 1 = 已上电，等 PC 开口再发 */
 static uint8_t   s_reset_left;     /* 还剩几帧 */
 static uint32_t  s_reset_ms;
 
@@ -356,11 +357,6 @@ static void comm_dispatch(uint8_t cmd, int16_t val)
 
     s_start_wait_pc = 0u;           /* PC 已经开口，欠它的 START 可以发了 */
 
-    if (s_reset_arm != 0u)          /* 第一次收到 PC 帧：开始发复位通报 */
-    {
-        s_reset_arm = 0u;
-        Comm_SendReset();
-    }
     s_last_cmd   = cmd;
 
     /* 入队，供主循环打到调试口（LG0 可关闭，视觉帧率高时省带宽）*/
@@ -797,12 +793,11 @@ void Comm_Init(void)
     s_move_cm_new     = 0u;
     s_rx_count        = 0u;
 
-    /* 上电复位通报：先挂起，等 PC 发第一帧后再连发 0x02,0（旧版上位机认 0x00,2）*/
+    /* 上电复位通报：立刻连发 0x02,0（旧版上位机认 0x00,2）*/
     s_sdone_pending   = 0u;
     s_start_pending   = 0u;
-    s_start_wait_pc   = 1u;
-    s_reset_arm       = 1u;
-    s_reset_left      = 0u;
+    s_start_wait_pc   = 0u;
+    Comm_SendReset();
 
     /* 两路都开接收：命令可以从 USART2 或 USART3 任意一路进来 */
     HAL_UARTEx_ReceiveToIdle_DMA(&huart2, s_rx_buf,  sizeof(s_rx_buf));
@@ -982,11 +977,18 @@ bool Comm_TakeStop(void)
 
 void Comm_SendStart(uint8_t v)
 {
-    /* 只置标志，由 Comm_SendTask 在主循环里真正发送。
-     * 主动调用时不等 PC 先开口（开机通报才需要等）。*/
+    /* 只置标志，由 Comm_SendTask 在主循环里真正发送 */
     s_start_val     = v;
     s_start_pending = 1u;
     s_start_wait_pc = 0u;
+
+    /* 用户已经按开始：把还没发完的开机复位通报撤销，
+       否则上位机会先收到开始、紧接着又收到复位（车不动）。
+       但至少要发出去过 1 帧，否则上位机还保留上一轮状态。*/
+    if (s_reset_left < (uint8_t)COMM_RESET_BURST)
+    {
+        s_reset_left = 0u;
+    }
 }
 
 void Comm_SendReset(void)
