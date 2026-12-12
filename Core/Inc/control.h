@@ -81,10 +81,10 @@ extern "C" {
 
 /* ================= 舵机 CCR（已实测标定） ================= */
 /* 舵机 PWM: 500 .. 2500 对应 0..180 度（1us 一步）*/
-#define SERVO_CAM_CCR_0DEG    (1330u)   /* 指令 0 度（水平）*/ 
-#define SERVO_CAM_CCR_80DEG   (1950u)  /* 指令 80 度（向下最深，实测限位 1957，留 7us 余量）*/
+#define SERVO_CAM_CCR_0DEG    (1252u)   /* 指令 0 度 = 水平（整体平移 10 度后的新零点）*/ 
+#define SERVO_CAM_CCR_80DEG   (1872u)  /* 参考点：与 0 度一起构成 7.75us/度；90 度 = 1949us(≈旧最深 1950) */
 #define SERVO_GRAB_OPEN_CCR   (1022u)  /* 夹爪开：47 度（实测张开限位，1 度 = 11.1us）*/
-#define SERVO_GRAB_CLOSE_CCR  (575u)  /* 夹爪关 */
+#define SERVO_GRAB_CLOSE_CCR  (555u)  /* 夹爪关紧（= 手动 G5，实测最紧位置）*/
 
 /* 关夹爪后全力保持多久，之后停信号让舵机自由（避免长时间堵转发烫）*/
 #define GRIP_CLOSE_HOLD_MS    (300u)
