@@ -58,7 +58,7 @@ extern "C" {
 #define CTRL_TURN_MS_PER_DEG (40.0f)  /* 满速约 75°/s，1 度 ≈ 40ms，用来放宽多圈转角的超时 */
 
 /* ================= 盲走距离（MOVE_CM） ================= */
-#define CTRL_MOVE_SPEED    (100)      /* 定距直行速度：逻辑 100 = 1750mm/s 目标，速度环饱和 -> 实际满速 */
+#define CTRL_MOVE_SPEED    (80)       /* 定距直行速度：80 约 92% 占空比，留 20 单位差速余量（满 duty 会打滑）*/
 #define CTRL_CM_TO_MM      (10.0f)    /* 协议单位：1 = 1cm -> 10mm */
 #define CTRL_MOVE_DECEL_MMPS2 (2000.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速（串口 DV 可改）*/
 #define CTRL_MOVE_BRAKE_MMPS2   (4800.0f) /* Motor_Brake 短接制动的实测减速度（650->266mm/s 用 80ms）*/
@@ -66,9 +66,9 @@ extern "C" {
 #define CTRL_MOVE_BRAKE_MAX_TICKS (25u)    /* 最多刹 25 拍（500ms），防止死锁 */
 
 /* 直行航向保持（陀螺仪）：直行时航向应不变，偏了用左右差速拉回来 */
-#define CTRL_MOVE_HOLD_KP      (0.80f)  /* 每度航向误差给多少转向单位（MH 可调）*/
-#define CTRL_MOVE_HOLD_KD      (0.05f)  /* 角速度阻尼（度/秒 -> 单位），防高速甩头（MD 可调）*/
-#define CTRL_MOVE_HOLD_MAXW    (8.0f)   /* 修正量上限（MW 可调）*/
+#define CTRL_MOVE_HOLD_KP      (0.50f)  /* 每度航向误差给多少转向单位（MH 可调）*/
+#define CTRL_MOVE_HOLD_KD      (0.15f)  /* 角速度阻尼（度/秒 -> 单位），防高速甩头/过冲（MD 可调）*/
+#define CTRL_MOVE_HOLD_MAXW    (6.0f)   /* 修正量上限（MW 可调；太大反而逼轮子空转）*/
                                          /* 调小=减速更缓更远、不点头；调大=停得急、可能点头 */
 
 /* ================= 速度环（编码器闭环，消除左右轮速度差） ================= */
@@ -125,6 +125,7 @@ typedef struct
     int32_t  move_done_mm;/* 本次直行已走 mm（MOVE 期间有效）*/
     int32_t  move_tgt_mm; /* 本次直行目标 mm */
     int16_t  hold_w;      /* 直行航向修正量 x10（H= 调试字段）*/
+    int16_t  wz10;        /* 角速度 x10（R= 调试字段，度/秒）*/
 
     uint16_t cam_ccr;     /* 相机舵机当前 CCR（us）*/
     uint16_t grab_ccr;    /* 夹爪舵机当前 CCR（us）*/

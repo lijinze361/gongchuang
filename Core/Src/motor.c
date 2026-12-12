@@ -42,7 +42,7 @@
 
 /* 起步柔和：下发 CCR 每拍最多涨/降多少（20ms 一拍）
  *   1050 / 60 = 17 拍 ≈ 350ms 从 0 到满；降得比升快得多，不影响刹车（刹车走 Motor_Brake）*/
-#define MOTOR_SLEW_UP      120
+#define MOTOR_SLEW_UP       60
 #define MOTOR_SLEW_DOWN    200
 
 /* 左右平衡：用两轮测速差做积分修正（左加右减），抑制跑偏
