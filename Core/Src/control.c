@@ -757,7 +757,7 @@ void Control_Update(void)
             int32_t er = Encoder_GetTotalR();
 
             /* 两轮分别看：用平均值时，只要有一轮在转就永远发现不了另一轮卡死，
-               会变成\"原地打转十几秒\"（左轮线松时就是这样）。*/
+               会变成「原地打转十几秒」（左轮线松时就是这样）。*/
             if ((el != s_move_last_l) && (er != s_move_last_r))
             {
                 s_move_last_l  = el;

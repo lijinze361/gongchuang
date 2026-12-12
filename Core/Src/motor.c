@@ -402,7 +402,7 @@ void Motor_TestUpdate(void)
 
     ccr = (int16_t)(((uint16_t)s_test_pct * (uint16_t)MOTOR_DUTY_MAX) / 100u);
 
-    /* 按 mask 决定给哪一侧：排查\"某个轮子不转\"时只驱动它 */
+    /* 按 mask 决定给哪一侧：排查「某个轮子不转」时只驱动它 */
     s_out_l = ((s_test_mask & 1u) != 0u) ? ccr : 0;
     s_out_r = ((s_test_mask & 2u) != 0u) ? ccr : 0;
 
