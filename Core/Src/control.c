@@ -836,8 +836,10 @@ void Control_Update(void)
            到点再刹会多滚出去一段。这里按实测制动减速度预测刹停距离，进到这段就开刹。*/
         if ((s_move_braking == 0u) && (ad < at))
         {
-            float stop_mm = (v_now * v_now) / (2.0f * CTRL_MOVE_BRAKE_MMPS2);
+            float stop_mm = v_now / CTRL_MOVE_BRAKE_DIV;   /* 短接制动：刹停距离 ≈ v/15 */
             float rem_mm  = (float)(at - ad) * ENCODER_MM_PER_COUNT;
+
+            if (stop_mm < 2.0f) { stop_mm = 2.0f; }
 
             if (rem_mm <= stop_mm) { s_move_braking = 1u; }
         }
@@ -883,7 +885,7 @@ void Control_Update(void)
             sp = ramp_v(sp, s_move_ramp);   /* 加速斜坡（减速立即跟随）*/
 
             /* 陀螺仪定角：直行期间航向不该变，偏了多少就差分修多少（正 = 往右修）*/
-            if (GYRO_IsOnline())
+            if (GYRO_IsOnline() && ((HAL_GetTick() - s_oneshot_ms) > CTRL_MOVE_HOLD_DELAY_MS))
             {
                 float h_err = CTRL_YAW_DIR * wrap180(s_move_yaw0 - yaw_now);
                 float rate  = CTRL_YAW_DIR * GYRO_GetWz();            /* 正 = 正在右转 */

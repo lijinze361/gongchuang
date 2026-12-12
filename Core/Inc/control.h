@@ -61,7 +61,7 @@ extern "C" {
 #define CTRL_MOVE_SPEED    (80)       /* 定距直行速度：80 约 92% 占空比，留 20 单位差速余量（满 duty 会打滑）*/
 #define CTRL_CM_TO_MM      (10.0f)    /* 协议单位：1 = 1cm -> 10mm */
 #define CTRL_MOVE_DECEL_MMPS2 (2000.0f)  /* 直行末段减速能力 mm/s^2：按 v=sqrt(2as) 限速（串口 DV 可改）*/
-#define CTRL_MOVE_BRAKE_MMPS2   (4800.0f) /* Motor_Brake 短接制动的实测减速度（650->266mm/s 用 80ms）*/
+#define CTRL_MOVE_BRAKE_DIV     (15.0f)   /* 短接制动：刹停距离 ≈ v/15 mm（实测标定：790->53mm，390->26mm）*/
 #define CTRL_MOVE_BRAKE_STOP_MMPS (40.0f)  /* 刹到这个速度就松输出 */
 #define CTRL_MOVE_BRAKE_MAX_TICKS (25u)    /* 最多刹 25 拍（500ms），防止死锁 */
 
@@ -69,6 +69,7 @@ extern "C" {
 #define CTRL_MOVE_HOLD_KP      (0.50f)  /* 每度航向误差给多少转向单位（MH 可调）*/
 #define CTRL_MOVE_HOLD_KD      (0.25f)  /* 角速度阻尼（度/秒 -> 单位），压高频摆动（MD 可调）*/
 #define CTRL_MOVE_HOLD_MAXW    (4.0f)   /* 修正量上限（MW 可调；太大 = 猛打差速 -> 车身晃）*/
+#define CTRL_MOVE_HOLD_DELAY_MS (100u)  /* 起步后这么久才允许航向修正，避开起步打滑瞬态 */
                                          /* 调小=减速更缓更远、不点头；调大=停得急、可能点头 */
 
 /* ================= 速度环（编码器闭环，消除左右轮速度差） ================= */

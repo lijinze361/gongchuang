@@ -235,7 +235,7 @@ void Motor_Set(int16_t left, int16_t right)
             float k = avg_spd / avg_cmd;
 
             if (k < 1.0f)  { k = 1.0f; }
-            if (k > 12.0f) { k = 12.0f; }
+            if (k > 25.0f) { k = 25.0f; }   /* 短距离工况 k≈18，钳 12 会算错期望差速 */
 
             s_scale = (0.98f * s_scale) + (0.02f * k);   /* 慢学：瞬态时不要被噪声带偏 */
         }
