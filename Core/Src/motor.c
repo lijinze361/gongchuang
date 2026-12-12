@@ -44,7 +44,7 @@
 /* 起步柔和：下发 CCR 每拍最多涨/降多少（20ms 一拍）
  *   1050 / 60 = 17 拍 ≈ 350ms 从 0 到满；降得比升快得多，不影响刹车（刹车走 Motor_Brake）*/
 #define MOTOR_SLEW_UP       60       /* 同向（直行）：柔和起步，防打滑 */
-#define MOTOR_SLEW_UP_TURN 400       /* 反向（原地转）：几乎不过滤，别把转向拖慢 */
+#define MOTOR_SLEW_UP_TURN 1050      /* 反向（原地转）：不限幅（=满量程），恢复 94d1e23 那份干脆的转向手感 */
 #define MOTOR_SLEW_DOWN    200
 
 /* 左右平衡：用两轮测速差做积分修正（左加右减），抑制跑偏
@@ -157,6 +157,13 @@ static int16_t wheel_out(int16_t cmd, float meas, WheelAdj *a, int16_t kick_use)
 
     if ((meas < MOTOR_KICK_MMPS) && (meas > -MOTOR_KICK_MMPS))
     {
+        /* 轮子没转：至少要给"指令本身对应的占空比"，不够再用学到的起转值补。
+           以前这里只给 kick（例：命令 80 应该给 960，却只给 640），
+           结果"大指令反而起不来"，要等 kick 每 300ms 加 8 慢慢学上去（十几秒）。*/
+        int16_t normal = apply_deadzone(cmd, deadzone_ccr(kick_use));
+        int16_t mag    = (normal < 0) ? (int16_t)(-normal) : normal;
+        int16_t out    = (kick_use > mag) ? kick_use : mag;
+
         if (a->stall < 255u) { (a->stall)++; }
 
         if ((a->stall > MOTOR_STALL_TICKS) && (a->kick < MOTOR_KICK_MAX))
@@ -164,7 +171,7 @@ static int16_t wheel_out(int16_t cmd, float meas, WheelAdj *a, int16_t kick_use)
             a->kick = (int16_t)(a->kick + MOTOR_KICK_STEP);
         }
 
-        return (cmd > 0) ? kick_use : (int16_t)(-kick_use);
+        return (cmd > 0) ? out : (int16_t)(-out);
     }
 
     a->stall = 0u;                    /* 转起来了，记住学到的起转值 */
