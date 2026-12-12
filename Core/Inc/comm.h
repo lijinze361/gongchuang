@@ -25,7 +25,7 @@ extern "C" {
 #define CMD_STRAIGHT      0x01u   /* 前后误差：正=前进，负=后退（送 PID） */
 #define CMD_TURN          0x02u   /* 转向误差：正=右，负=左（送 PID） */
 #define CMD_GRAB          0x03u   /* 夹爪：0=开，1=关 */
-#define CMD_CAM_ANGLE     0x04u   /* 相机俯角：0=水平，向下为正（-20~100） */
+#define CMD_CAM_ANGLE     0x04u   /* 相机俯角：0=水平，向下为正（-20~80） */
 #define CMD_TURN_ANGLE    0x05u   /* 相对转角（一次性）：正=顺时针 */
 #define CMD_ANGLE_CALIB   0x06u   /* 绝对角度校准（语义待定，当前忽略） */
 #define CMD_STRAIGHT_DIS  0x07u   /* 距离直行：厘米，正=前进，负=后退 */

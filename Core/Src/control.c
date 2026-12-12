@@ -171,24 +171,9 @@ static void servo_update(void)
     {
         s_cam_last = cam;
 
-        /* ① 量程映射：上位机 0~78 度 -> 实际 0~84 度（线性放大，四舍五入）*/
-        int32_t cam_act = (int32_t)cam;
-
-        if (cam_act > 0)
-        {
-            cam_act = ((cam_act * CTRL_CAM_OUT_MAX) + (CTRL_CAM_IN_MAX / 2)) / CTRL_CAM_IN_MAX;
-        }
-        else if (cam_act < 0)
-        {
-            cam_act = -((((-cam_act) * CTRL_CAM_OUT_MAX) + (CTRL_CAM_IN_MAX / 2)) / CTRL_CAM_IN_MAX);
-        }
-
-        if (cam_act > CTRL_CAM_OUT_MAX) { cam_act = CTRL_CAM_OUT_MAX; }   /* 不超过机械行程 */
-        if (cam_act < -20)              { cam_act = -20; }
-
-        /* ② 有符号插值：cam<0 时向下减，1 度 ≈ 7.75us；再钳到舵机安全脉宽 */
+        /* 有符号插值：cam<0 时向下减，1 度 ≈ 7.75us；再钳到舵机安全脉宽 */
         int32_t ccr = (int32_t)SERVO_CAM_CCR_0DEG
-                    + (cam_act * ((int32_t)SERVO_CAM_CCR_80DEG - (int32_t)SERVO_CAM_CCR_0DEG)) / 80;
+                    + ((int32_t)cam * ((int32_t)SERVO_CAM_CCR_80DEG - (int32_t)SERVO_CAM_CCR_0DEG)) / 80;
 
         if (ccr < 500)  { ccr = 500; }
         if (ccr > 2500) { ccr = 2500; }

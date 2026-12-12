@@ -90,12 +90,9 @@ extern "C" {
 
 /* ================= 舵机 CCR（已实测标定） ================= */
 /* 舵机 PWM: 500 .. 2500 对应 0..180 度（1us 一步）*/
-#define SERVO_CAM_CCR_0DEG    (1252u)   /* 指令 0 度 = 水平（整体平移 10 度后的新零点）*/ 
-#define SERVO_CAM_CCR_80DEG   (1872u)  /* 参考点：与 0 度一起构成 7.75us/度（80 度 = 87 度旧编号）*/
+#define SERVO_CAM_CCR_0DEG    (1330u)   /* 指令 0 度（水平）*/ 
+#define SERVO_CAM_CCR_80DEG   (1950u)  /* 指令 80 度（向下最深，实测限位 1957，留 7us 余量）*/
 
-/* 相机俯角量程映射：上位机指令 0~78 度 线性放大到 实际 0~84 度 */
-#define CTRL_CAM_IN_MAX       (78)     /* 上位机（香橙派）指令量程 */
-#define CTRL_CAM_OUT_MAX      (84)     /* 实际舵机角度量程（按比例放大）*/
 #define SERVO_GRAB_OPEN_CCR   (1022u)  /* 夹爪开：47 度（实测张开限位，1 度 = 11.1us）*/
 #define SERVO_GRAB_CLOSE_CCR  (555u)  /* 夹爪关紧（= 手动 G5，实测最紧位置）*/
 
