@@ -327,6 +327,9 @@ void Motor_Brake(void)
     s_bal   = 0.0f;
 }
 
+int16_t Motor_GetCcrL(void) { return s_out_l; }
+int16_t Motor_GetCcrR(void) { return s_out_r; }
+
 uint8_t Motor_IsPivot(void)
 {
     return s_pivot;

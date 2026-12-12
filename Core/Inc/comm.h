@@ -99,7 +99,9 @@ void Comm_SendReset(void);                   /* 单片机复位通报：连发�
 void Comm_SendAngle(uint16_t deg);           /* 绝对角度 0~360 */
 
 /* 中断里调用：只置标志，主循环真正发送 */
-void Comm_QueueStraightDone(void);           /* 定距直行完成回包 */
+void Comm_QueueStraightDone(void);
+void Comm_QueueMoveCm(int16_t cm);            /* 供 A 命令：转完后自动接着直行 */
+int16_t Comm_TakeStepCm(void);               /* 取走待走的厘米数（0 = 没有）*/           /* 定距直行完成回包 */
 
 #ifdef __cplusplus
 }

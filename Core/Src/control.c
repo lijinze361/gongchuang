@@ -267,6 +267,8 @@ static void dbg_update(void)
     g_dbg.wz10    = (int16_t)(GYRO_GetWz() * 10.0f);
     g_dbg.bal_ccr = Motor_GetBal();
     g_dbg.pivot   = Motor_IsPivot();
+    g_dbg.ccr_l   = Motor_GetCcrL();
+    g_dbg.ccr_r   = Motor_GetCcrR();
 
     g_dbg.spd_l   = Encoder_GetSpeedL();
     g_dbg.spd_r   = Encoder_GetSpeedR();
@@ -775,6 +777,7 @@ void Control_Update(void)
             Motor_Stop();
             (void)Comm_TakeTurnAngle(&tmp);
             (void)Comm_TakeMoveCm(&tmp);
+            (void)Comm_TakeStepCm();          /* A 命令的遗留距离也丢掉 */
             s_turn_active = 0u;
             s_move_active = 0u;
             s_state       = CTRL_TRACK;
@@ -820,6 +823,16 @@ void Control_Update(void)
             {
                 Motor_Stop();
                 s_turn_active = 0u;
+
+                {
+                    /* A<deg>,<cm> 命令：转向完成后再补一段直行 */
+                    int16_t step_cm = Comm_TakeStepCm();
+
+                    if (step_cm != 0)
+                    {
+                        Comm_QueueMoveCm(step_cm);
+                    }
+                }
 
                 s_state = CTRL_TRACK;
             }

@@ -74,6 +74,7 @@ static volatile uint8_t  s_turn_angle_new;
 static volatile int16_t  s_turn_angle;
 static volatile uint8_t  s_move_cm_new;
 static volatile int16_t  s_move_cm;
+static volatile int16_t  s_step_cm;     /* A 命令：转完之后还要走的厘米数 */
 
 /* ---------- 上行待发事件 ---------- */
 static volatile uint32_t s_rx_count;
@@ -479,6 +480,7 @@ static void comm_feed(ParseCtx *c, const uint8_t *data, uint16_t len)
  *     MW<n>    航向修正上限 ×10           默认 80
  *
  *   电机 / 调试：
+ *     A<deg>,<cm>  一步动作：先转 deg 度（正=顺时针），转完再直行 cm 厘米
  *     D<n>     原始占空比测试 0~100（上位机停发时才生效，D0 退出）
  *     DL<n>    只驱动左轮占空比 0~100（排查单轮不转）
  *     DR<n>    只驱动右轮占空比 0~100
@@ -607,6 +609,26 @@ static void comm_ascii_line(const char *s, uint8_t n)
             if (val > 100) { val = 100; }
             s_cam = (int16_t)val;
             comm_echo("C", val);
+        }
+        else if (nm[0] == 'A')
+        {
+            /* A<deg>,<cm>：一步动作 —— 先转 deg 度，转完自动直行 cm 厘米（cm=0 就只转）
+               例：A90,0 = 右转90；A0,50 = 直行50cm；A-90,30 = 左转90再前进30cm */
+            int16_t deg = (int16_t)sval[0];
+            int16_t cm  = (kcnt >= 2u) ? (int16_t)sval[1] : (int16_t)0;
+
+            s_turn_angle     = deg;
+            s_turn_angle_new = (uint8_t)((deg != 0) ? 1u : 0u);
+            s_step_cm        = cm;
+
+            if (deg == 0)                 /* 不用转，直接走 */
+            {
+                s_move_cm     = cm;
+                s_move_cm_new = 1u;
+                s_step_cm     = 0;
+            }
+
+            comm_echo("A", deg);
         }
         return;
     }
@@ -1016,6 +1038,20 @@ void Comm_SendReset(void)
     /* 只置计数，由 Comm_SendTask 在主循环里发；第一帧立即发出 */
     s_reset_left = (uint8_t)COMM_RESET_BURST;
     s_reset_ms   = HAL_GetTick() - COMM_RESET_GAP;
+}
+
+void Comm_QueueMoveCm(int16_t cm)
+{
+    s_move_cm     = cm;
+    s_move_cm_new = 1u;
+}
+
+int16_t Comm_TakeStepCm(void)
+{
+    int16_t v = s_step_cm;
+
+    s_step_cm = 0;
+    return v;
 }
 
 void Comm_QueueStraightDone(void)

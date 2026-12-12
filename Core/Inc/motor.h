@@ -35,6 +35,10 @@ int16_t Motor_GetBal(void);
 /* 最近一次输出走的是不是"原地转"档（1=是）：调试行 P= 用 */
 uint8_t Motor_IsPivot(void);
 
+/* 最近一次实际写进定时器的 CCR（带符号），排查用 */
+int16_t Motor_GetCcrL(void);
+int16_t Motor_GetCcrR(void);
+
 int16_t Motor_GetPwm(int16_t speed);
 
 /* 调试用：直接给原始占空比（0~100%），绕开死区补偿和斩波。0 = 退出测试。*/
